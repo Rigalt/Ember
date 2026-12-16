@@ -1364,10 +1364,10 @@ export class EmberEngine {
       ctx.globalAlpha = Math.min(0.022, p.alpha * wIso * dimMul * (0.004 + 0.005 * this.intensity));
       ctx.fill();
 
-      // Thin crisp luminous outline (matched identically with Flare)
+      // Thin crisp luminous outline (constant width & brightness while growing and once finished)
       ctx.strokeStyle = col;
-      ctx.lineWidth = growing ? 1.5 : 0.9;
-      ctx.globalAlpha = Math.min(0.85, baseA * (growing ? 0.9 : 0.62));
+      ctx.lineWidth = 0.9;
+      ctx.globalAlpha = Math.min(0.85, baseA * 0.62);
       ctx.stroke();
 
       // Subtle mid-progression contour inside the leaf
