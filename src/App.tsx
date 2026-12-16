@@ -75,9 +75,9 @@ const PANE_OPTIONS: ReadonlyArray<{ value: PaneMode; label: string; icon: ReactN
 ];
 
 const SPEED_OPTIONS = [
-  { label: 'Slower', rate: 1.2, dur: 2.2 },
-  { label: 'Normal', rate: 2.4, dur: 1.5 },
-  { label: 'Faster', rate: 4.5, dur: 1.0 },
+  { label: 'Slower', rate: 2.0, dur: 1.6 },
+  { label: 'Normal', rate: 4.0, dur: 0.95 },
+  { label: 'Faster', rate: 7.0, dur: 0.65 },
 ] as const;
 
 const VIEW_OPTIONS = [
@@ -218,6 +218,7 @@ export default function App() {
   const [wide, setWide] = useState(() => window.innerWidth >= WIDE_BREAKPOINT);
   const [menuOpen, setMenuOpen] = useState(true);
   const menuOpenRef = useRef(true);
+  const autoPlayedRef = useRef(false);
 
   const [playState, setPlayState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [speedIdx, setSpeedIdx] = useState(1);
@@ -288,6 +289,13 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setData(data);
     engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay: true, showVenation: true });
+    // First load: start the smooth chronological timelapse straight away (like Vortex)
+    if (data.length > 0 && !autoPlayedRef.current) {
+      autoPlayedRef.current = true;
+      const sp = SPEED_OPTIONS[speedIdx];
+      engineRef.current?.playStart(sp.rate, sp.dur);
+      setPlayState('playing');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 

@@ -829,7 +829,7 @@ export class EmberEngine {
         const y = Math.floor(pl.clock);
         this.cb.onPlayClock?.(`${MONTHS[Math.min(11, Math.floor((pl.clock - y) * 12))]} ${y}`);
       }
-      if (pl.clock > pl.t1 + pl.dur * pl.rate + 0.9 * pl.rate) {
+      if (pl.clock > pl.t1 + pl.dur * pl.rate * 0.65) {
         this.playStop();
         this.cb.onPlayEnd?.();
       }
@@ -1035,7 +1035,8 @@ export class EmberEngine {
     if (pl.active) {
       if (pl.clock < p.w.t0) return { fracStep: -1, growing: false };
       const f = clamp01((pl.clock - p.w.t0) / (pl.dur * pl.rate));
-      return { fracStep: f * (p.nSteps - 1) * progress, growing: f < 1 };
+      const eased = 1 - Math.pow(1 - f, 2.2);
+      return { fracStep: eased * (p.nSteps - 1) * progress, growing: f < 1 };
     }
     const easeIntro = 1 - Math.pow(1 - this.intro, 3);
     return { fracStep: easeIntro * progress * (p.nSteps - 1), growing: false };
@@ -1182,6 +1183,43 @@ export class EmberEngine {
     ctx.closePath();
   }
 
+  /** Smoothly projects an isochrone ring at any fractional step (0..nSteps-1) for silky 60fps timelapse growth. */
+  private projectRingSmooth(
+    p: Prepared,
+    fracStep: number,
+    g: Geo,
+    wsReal: number,
+    wsEq: number,
+    wsWind: number,
+    outX: Float32Array,
+    outY: Float32Array,
+  ): void {
+    const { z, tx, ty } = this.cam;
+    const ox = g.cx * z + tx;
+    const oy = g.cy * z + ty;
+    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale);
+    const rot = wsWind * p.windRot;
+    const cosR = Math.cos(rot);
+    const sinR = Math.sin(rot);
+    const i0 = Math.min(p.nSteps - 1, Math.max(0, Math.floor(fracStep)));
+    const i1 = Math.min(p.nSteps - 1, i0 + 1);
+    const t = fracStep - Math.floor(fracStep);
+    const r0 = p.w.steps[i0].radii_km;
+    const r1 = p.w.steps[i1].radii_km;
+    // Grow smoothly from 0 at ignition (fracStep < 1 blends from 0 -> step 0)
+    const growIn = fracStep < 1 ? easeInOutCubic(clamp01(fracStep)) : 1;
+    for (let a = 0; a < N_ANGLES; a++) {
+      const rKm = (fracStep < 1 ? r0[a] * growIn : lerp(r0[a], r1[a], t));
+      const rPx = rKm * pxPerKm * z;
+      const ux = COS_A[a];
+      const uy = SIN_A[a];
+      const rx = ux * cosR - uy * sinR;
+      const ry = ux * sinR + uy * cosR;
+      outX[a] = ox + rx * rPx;
+      outY[a] = oy + ry * rPx;
+    }
+  }
+
   private projectRing(
     p: Prepared,
     stepIdx: number,
@@ -1312,8 +1350,12 @@ export class EmberEngine {
       if (fracStep < 0) continue;
 
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-      // Save outermost visible ring for hover hit-testing
-      this.projectRing(p, maxIdx, g, wsReal, wsEq, wsWind, p.polyX, p.polyY);
+      // Smoothly interpolate outer ring during timelapse / intro for silky 60fps expansion
+      if (growing || this.intro < 1) {
+        this.projectRingSmooth(p, fracStep, g, wsReal, wsEq, wsWind, p.polyX, p.polyY);
+      } else {
+        this.projectRing(p, maxIdx, g, wsReal, wsEq, wsWind, p.polyX, p.polyY);
+      }
       p.hitX = g.cx * this.cam.z + this.cam.tx;
       p.hitY = g.cy * this.cam.z + this.cam.ty;
 
