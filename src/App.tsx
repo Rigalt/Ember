@@ -599,11 +599,11 @@ export default function App() {
               {mode === 'isochrone'
                 ? `${align === 'wind' ? 'Prevailing wind fixed upward (head-fire up)' : 'True geographic compass bearings (N/E/S/W)'} · ${scale === 'real' ? 'true kilometres from ignition.' : 'equal-area normalized footprints.'}`
                 : mode === 'frp'
-                  ? 'Ember blooms rising by fire power (FRP), sized by burned area, drifting left-to-right by burn severity.'
+                  ? 'Real fire silhouettes arranged by land burned (left→right) and peak heat power (bottom→top).'
                   : mode === 'envelope'
-                    ? 'Symmetric flame rhythms from ignition to containment — explosive 24h bursts vs. multi-week campaigns.'
+                    ? 'How fast each fire grew from 0% to 100% — steep curves exploded on Day 1, gradual curves burned for weeks.'
                     : mode === 'weather'
-                      ? 'Celestial ERA5 wind compass: fires stream outward by wind speed & direction, bending on wind shifts.'
+                      ? 'Wind compass: distance outward shows peak wind speed, angle shows push direction, curve shows wind shift.'
                       : 'Global geographic atlas with pinpoint ember markers on Natural Earth coastlines.'}
             </p>
           </Section>

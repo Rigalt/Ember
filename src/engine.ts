@@ -1370,17 +1370,17 @@ export class EmberEngine {
     ctx.restore();
   }
 
-  // ---------- View 2: Flare (Radiative Power × Burn Severity Constellation) ----------
+  // ---------- View 2: Flare (Size vs. Fire Power — Interior-Filled Fire Silhouettes) ----------
 
-  /** Maps (severity_high_pct, peak_frp) -> (x, y) in an open horizon-to-sky thermal field. */
-  private flareToXY(g: Geo, sevHighPct: number, frpMw: number): [number, number] {
+  /** Maps (area_ha, peak_frp) -> (x, y) across an open, non-clumped gallery space. */
+  private flareToXY(g: Geo, areaHa: number, frpMw: number): [number, number] {
     const { z, tx, ty } = this.cam;
-    // Left -> Right: Burn severity (16% -> 64% high-severity burn)
-    const fx = clamp01((sevHighPct - 16) / 48);
-    // Bottom -> Top: Fire Radiative Power (log-scaled 1,800 -> 15,000 MW)
-    const fy = clamp01((Math.log10(Math.max(1500, frpMw)) - 3.2) / 1.0);
-    const x = lerp(g.px0, g.px1, fx) * z + tx;
-    const y = lerp(g.py1 - 14, g.py0 + 18, fy) * z + ty;
+    // Left -> Right: Burned Area (log scale 700 ha -> 1,200,000 ha) — spreads all 65 fires evenly!
+    const fx = clamp01((Math.log10(Math.max(600, areaHa)) - 2.8) / 3.35);
+    // Bottom -> Top: Fire Heat Power (log scale 2,000 -> 15,000 MW)
+    const fy = clamp01((Math.log10(Math.max(1800, frpMw)) - 3.25) / 0.96);
+    const x = lerp(g.px0 + 14, g.px1 - 14, fx) * z + tx;
+    const y = lerp(g.py1 - 24, g.py0 + 26, fy) * z + ty;
     return [x, y];
   }
 
@@ -1399,59 +1399,81 @@ export class EmberEngine {
       const yTop = g.py0 * z + ty;
       const yBot = g.py1 * z + ty;
 
-      // Soft glowing ash horizon line (no boxy chart frame)
-      const hGrad = ctx.createLinearGradient(x0, yBot, x1, yBot);
-      hGrad.addColorStop(0, 'rgba(20, 184, 166, 0.35)');
-      hGrad.addColorStop(0.5, 'rgba(249, 115, 22, 0.45)');
-      hGrad.addColorStop(1, 'rgba(244, 63, 94, 0.55)');
-      ctx.strokeStyle = hGrad;
-      ctx.lineWidth = 1.2;
-      ctx.globalAlpha = a * 0.7;
+      // Quiet baseline with human-scale burned area landmarks
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = a;
       ctx.beginPath();
       ctx.moveTo(x0, yBot);
       ctx.lineTo(x1, yBot);
       ctx.stroke();
 
-      // Whisper-soft horizontal thermal altitude bands (3 GW, 6 GW, 12 GW)
-      ctx.setLineDash([2, 10]);
+      ctx.setLineDash([2, 8]);
       ctx.strokeStyle = '#94A3B8';
       ctx.lineWidth = 0.8;
-      for (const [mw, lbl] of [
-        [3000, '3 GW'],
-        [6500, '6.5 GW'],
-        [12000, '12 GW · PYROCB'],
+      for (const [ha, lbl] of [
+        [2000, '2K HA · TOWN-SCALE'],
+        [20000, '20K HA'],
+        [150000, '150K HA'],
+        [800000, '800K+ HA · MEGAFIRE'],
       ] as const) {
-        const [, gy] = this.flareToXY(g, 30, mw);
-        ctx.globalAlpha = a * 0.1;
+        const [gx] = this.flareToXY(g, ha, 4000);
+        ctx.globalAlpha = a * 0.09;
+        ctx.beginPath();
+        ctx.moveTo(gx, yTop + 14);
+        ctx.lineTo(gx, yBot);
+        ctx.stroke();
+        ctx.globalAlpha = a * 0.58;
+        ctx.fillStyle = '#94A3B8';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText(lbl, gx, yBot + 10);
+      }
+
+      for (const [mw, lbl] of [
+        [3000, 'MODERATE HEAT (3 GW)'],
+        [6500, 'INTENSE (6.5 GW)'],
+        [12000, 'EXTREME FIRE-STORM (12 GW)'],
+      ] as const) {
+        const [, gy] = this.flareToXY(g, 10000, mw);
+        ctx.globalAlpha = a * 0.09;
         ctx.beginPath();
         ctx.moveTo(x0, gy);
         ctx.lineTo(x1, gy);
         ctx.stroke();
-        ctx.globalAlpha = a * 0.42;
+        ctx.globalAlpha = a * 0.52;
         ctx.fillStyle = '#94A3B8';
-        ctx.textAlign = 'right';
+        ctx.textAlign = 'left';
         ctx.textBaseline = 'bottom';
-        ctx.fillText(lbl, x1, gy - 3);
+        ctx.fillText(lbl, x0 + 4, gy - 4);
       }
       ctx.setLineDash([]);
 
-      // Intuitive human-readable edge anchors
-      ctx.globalAlpha = a * 0.58;
-      ctx.textBaseline = 'top';
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#5EEAD4';
-      ctx.fillText('← LIGHTER SURFACE BURN', x0, yBot + 10);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#FDA4AF';
-      ctx.fillText('EXTREME CROWN SCORCH →', x1, yBot + 10);
-
+      // Plain-English top whisper
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillStyle = '#FDBA74';
-      ctx.globalAlpha = a * 0.52;
-      ctx.fillText('↑ HIGHER HEAT POWER (FRP) · SIZE = BURNED AREA', x0, yTop - 6);
+      ctx.globalAlpha = a * 0.65;
+      ctx.fillText('EACH SHAPE IS A REAL FIRE FOOTPRINT · HIGHER = MORE VIOLENT HEAT · FURTHER RIGHT = MORE LAND BURNED', x0, yTop - 6);
     }
     ctx.restore();
+  }
+
+  /** Traces a fire's actual smooth closed silhouette centered on its own geometric centroid (zero outside-perimeter bleed). */
+  private traceCenteredSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, scalePx: number): void {
+    const rad = p.w.steps[stepIdx].radii_km;
+    // Center silhouette on its geometric centroid so the shape sits squarely on (cx, cy)
+    const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
+    const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
+    const xs = new Float32Array(N_ANGLES);
+    const ys = new Float32Array(N_ANGLES);
+    for (let a = 0; a < N_ANGLES; a++) {
+      const kx = COS_A[a] * rad[a] - centX;
+      const ky = SIN_A[a] * rad[a] - centY;
+      xs[a] = cx + kx * p.eqScale * scalePx;
+      ys[a] = cy + ky * p.eqScale * scalePx;
+    }
+    this.traceSmoothClosed(xs, ys);
   }
 
   private drawFrpLayer(
@@ -1465,9 +1487,18 @@ export class EmberEngine {
     focusFire: Prepared | null,
   ): void {
     const { ctx } = this;
-    const { z, ty } = this.cam;
+    const { z } = this.cam;
     ctx.save();
-    ctx.globalCompositeOperation = 'screen';
+
+    // Subtle landmark names so laypeople immediately have recognizable anchors
+    const LANDMARKS = new Set([
+      'WUS-2023-LAHAINA',
+      'WUS-2018-CAMP',
+      'WUS-2021-DIXIE',
+      'AUS-2009-KILMORE',
+      'CAN-2023-QUEBEC',
+      'WUS-2024-SMOKEHOUSE',
+    ]);
 
     for (const p of this.fires) {
       if (p.grp !== h || p.alpha < 0.005) continue;
@@ -1475,82 +1506,46 @@ export class EmberEngine {
       const { fracStep } = this.stepFraction(p, progress);
       if (fracStep < 0) continue;
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-      const stCur = p.w.steps[maxIdx];
 
-      // Bloom rises smoothly from horizon to its peak FRP altitude as progress advances
-      const rise = clamp01((maxIdx + 1) / p.nSteps);
-      const [bx, byTarget] = this.flareToXY(g, p.w.severity_high_pct, p.w.peak_frp);
-      const yBot = g.py1 * z + ty;
-      const by = lerp(yBot, byTarget, rise);
-
-      // Radius proportional to burned area (sculptural ember flower)
+      const [bx, by] = this.flareToXY(g, p.w.area_ha, p.w.peak_frp);
       const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const bloomR = (10 + areaNorm * 28) * Math.sqrt(z);
+      const scalePx = (7 + areaNorm * 17) * Math.sqrt(z);
 
-      // Store stem & crown for hover hit-testing
       p.hitX = bx;
       p.hitY = by;
-      p.hitR = Math.max(12, bloomR);
-      for (let i = 0; i <= maxIdx; i++) {
-        p.curveX[i] = bx;
-        p.curveY[i] = lerp(yBot, by, i / Math.max(1, maxIdx));
-      }
+      p.hitR = Math.max(12, scalePx * 1.15);
 
       if (p === focusFire) continue;
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
       const baseA = p.alpha * wFrp * dimMul * Math.min(1.15, baseScale * 1.15);
 
-      // Delicate rising thermal filament / ember stem from the ash horizon to the bloom
-      const stemGrad = ctx.createLinearGradient(bx, yBot, bx, by);
-      stemGrad.addColorStop(0, 'rgba(249,115,22,0)');
-      stemGrad.addColorStop(0.7, col);
-      stemGrad.addColorStop(1, '#FEF3C7');
-      ctx.strokeStyle = stemGrad;
-      ctx.lineWidth = 0.85;
-      ctx.globalAlpha = Math.min(0.6, baseA * 0.32);
-      ctx.beginPath();
-      ctx.moveTo(bx, yBot);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
-
-      // Soft ambient thermal aura around the rising bloom
-      const aura = ctx.createRadialGradient(bx, by, 1, bx, by, bloomR * 1.45);
-      aura.addColorStop(0, col);
-      aura.addColorStop(0.5, col);
-      aura.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = aura;
-      ctx.globalAlpha = Math.min(0.45, baseA * 0.24);
-      ctx.beginPath();
-      ctx.arc(bx, by, bloomR * 1.45, 0, Math.PI * 2);
+      // Clean interior-only fill clipped STRICTLY inside the fire's actual silhouette (no outside bleed!)
+      ctx.globalCompositeOperation = 'screen';
+      this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
+      ctx.fillStyle = col;
+      ctx.globalAlpha = Math.min(0.24, baseA * 0.16);
       ctx.fill();
-
-      // Sculptural miniature isochrone blossom (true fire shape!) centered at (bx, by)
-      const rad = stCur.radii_km;
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.15;
-      ctx.globalAlpha = Math.min(0.92, baseA * 0.72);
-      ctx.beginPath();
-      for (let a = 0; a < N_ANGLES; a += 2) {
-        const rr = rad[a] * p.eqScale * bloomR * 0.72;
-        const x = bx + COS_A[a] * rr;
-        const y = by + SIN_A[a] * rr;
-        if (a === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
+      ctx.globalAlpha = Math.min(0.92, baseA * 0.78);
       ctx.stroke();
 
-      // Glowing ember core dot
-      ctx.fillStyle = '#FEF3C7';
-      ctx.globalAlpha = Math.min(0.9, baseA * 0.75);
-      ctx.beginPath();
-      ctx.arc(bx, by, 1.8, 0, Math.PI * 2);
-      ctx.fill();
+      // Subtle landmark caption for immediate human orientation
+      if (LANDMARKS.has(p.w.id) && !this.curLayout.split && !focusFire) {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.font = '9.5px "JetBrains Mono", ui-monospace, monospace';
+        ctx.fillStyle = '#E2E8F0';
+        ctx.globalAlpha = p.alpha * wFrp * 0.58;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const shortName = p.w.name.replace(/ \(.*\)/, '').replace(' Fire', '');
+        ctx.fillText(shortName, bx, by - scalePx * 1.1 - 3);
+      }
     }
     ctx.restore();
   }
 
-  // ---------- View 3: Pulse (Symmetric Ignition -> Containment Flame Rhythms) ----------
+  // ---------- View 3: Pulse (Life of a Fire — 0% to 100% Growth Curves, 100% Hoverable) ----------
 
   private drawEnvelopeAxes(alpha: number, wsReal: number, s: number): void {
     const { ctx } = this;
@@ -1564,49 +1559,66 @@ export class EmberEngine {
       const g = this.geos[h];
       const x0 = g.px0 * z + tx;
       const x1 = g.px1 * z + tx;
-      const yMid = ((g.py0 + g.py1) * 0.5) * z + ty;
-      const yTop = g.py0 * z + ty;
-      const yBot = g.py1 * z + ty;
+      const yTop = (g.py0 + 16) * z + ty;
+      const yBot = (g.py1 - 6) * z + ty;
 
-      // Quiet dotted central spine from Ignition to Containment (Vortex Flow aesthetic)
+      // Clean bottom baseline & subtle 50% / 100% guides
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.moveTo(x0, yBot);
+      ctx.lineTo(x1, yBot);
+      ctx.stroke();
+
       ctx.setLineDash([2, 8]);
       ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = a * 0.25;
-      ctx.beginPath();
-      ctx.moveTo(x0, yMid);
-      ctx.lineTo(x1, yMid);
-      ctx.stroke();
+      for (const [frac, lbl] of [
+        [0.5, '50% OF FINAL SIZE'],
+        [1.0, '100% · FULLY BURNED'],
+      ] as const) {
+        const gy = lerp(yBot, yTop, frac);
+        ctx.globalAlpha = a * 0.14;
+        ctx.beginPath();
+        ctx.moveTo(x0, gy);
+        ctx.lineTo(x1, gy);
+        ctx.stroke();
+        ctx.globalAlpha = a * 0.52;
+        ctx.fillStyle = '#94A3B8';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lbl, x0 + 4, gy - 4);
+      }
       ctx.setLineDash([]);
 
-      // Glowing Ignition origin dot on the left
-      ctx.globalAlpha = a * 0.85;
-      ctx.fillStyle = '#FEF3C7';
-      ctx.beginPath();
-      ctx.arc(x0, yMid, 3, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Subtle time milestones along the bottom (no cluttered grid box)
-      const ticks = wsReal > 0.5 ? ['DAY 0', '15 DAYS', '30 DAYS', '60 DAYS+'] : ['IGNITION', 'EARLY RUN', 'MID-LIFE', 'CONTAINMENT'];
+      // Time axis labels along bottom
+      const ticks = wsReal > 0.5 ? ['DAY 0', '15 DAYS', '30 DAYS', '60 DAYS+'] : ['IGNITION', 'EARLY LIFE', 'MID-LIFE', 'CONTAINMENT'];
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ticks.forEach((lbl, i) => {
-        const fx = i / (ticks.length - 1);
-        const gx = lerp(x0, x1, fx);
-        ctx.globalAlpha = a * 0.55;
+        const gx = lerp(x0, x1, i / (ticks.length - 1));
+        ctx.globalAlpha = a * 0.58;
         ctx.fillStyle = i === 0 ? '#FEF3C7' : '#94A3B8';
         ctx.fillText(lbl, gx, yBot + 10);
       });
 
-      // Poetic intuitive hemisphere whispers
+      // Plain-English pattern callouts so any layperson immediately reads the curves
+      ctx.globalAlpha = a * 0.58;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = '#FDBA74';
-      ctx.globalAlpha = a * 0.55;
-      ctx.fillText('↑ SPREAD SURGE (EXPANSION RATE)', x0, yTop - 6);
+      ctx.fillStyle = '#FEF08A';
+      ctx.fillText('↖ STEEP RISE = EXPLOSIVE 24–48h BURST', x0 + 16, yTop + 14);
+      ctx.textAlign = 'right';
       ctx.textBaseline = 'bottom';
-      ctx.fillStyle = '#FB7185';
-      ctx.fillText('↓ HEAT PULSE (FIRE RADIATIVE POWER)', x0, yBot - 2);
+      ctx.fillStyle = '#FDBA74';
+      ctx.fillText('GRADUAL CLIMB = MULTI-WEEK CAMPAIGN ↘', x1 - 8, yBot - 14);
+
+      // Glowing ignition dot at (0%, Day 0)
+      ctx.globalAlpha = a * 0.9;
+      ctx.fillStyle = '#FEF3C7';
+      ctx.beginPath();
+      ctx.arc(x0, yBot, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -1620,16 +1632,13 @@ export class EmberEngine {
     progress: number,
     dimMul: number,
     baseScale: number,
-    showWx: boolean,
+    _showWx: boolean,
     focusFire: Prepared | null,
   ): void {
     const { ctx } = this;
     const { z, tx, ty } = this.cam;
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-
-    const sumVpd = new Float32Array(12);
-    let nCohort = 0;
 
     for (const p of this.fires) {
       if (p.grp !== h || p.alpha < 0.005) continue;
@@ -1640,32 +1649,16 @@ export class EmberEngine {
 
       const x0 = g.px0 * z + tx;
       const x1 = g.px1 * z + tx;
-      const yMid = ((g.py0 + g.py1) * 0.5) * z + ty;
-      const halfH = ((g.py1 - g.py0) * 0.42) * z;
+      const yTop = (g.py0 + 16) * z + ty;
+      const yBot = (g.py1 - 6) * z + ty;
 
-      // Compute step-by-step spread surge (normalized incremental area) & FRP wave
-      const surges = new Float32Array(p.nSteps);
-      let maxSurge = 1;
-      for (let i = 0; i < p.nSteps; i++) {
-        const dA = i === 0 ? p.w.steps[0].area_ha : Math.max(0, p.w.steps[i].area_ha - p.w.steps[i - 1].area_ha);
-        surges[i] = dA;
-        if (dA > maxSurge) maxSurge = dA;
-      }
-
-      nCohort++;
-      const topY = new Float32Array(maxIdx + 1);
-      const botY = new Float32Array(maxIdx + 1);
       for (let i = 0; i <= maxIdx; i++) {
         const st = p.w.steps[i];
-        const tNorm = wsReal > 0.5 ? clamp01(st.hour / (75 * 24)) : i / (p.nSteps - 1);
+        const tNorm = wsReal > 0.5 ? clamp01(st.hour / (75 * 24)) : (i + 1) / p.nSteps;
         const sx = lerp(x0, x1, tNorm);
-        const surgeNorm = surges[i] / maxSurge;
-        const frpNorm = st.frp_mw / 14500;
+        const areaFrac = clamp01(st.area_ha / Math.max(1, p.w.area_ha));
         p.curveX[i] = sx;
-        p.curveY[i] = yMid - surgeNorm * halfH * 0.88;
-        topY[i] = p.curveY[i];
-        botY[i] = yMid + frpNorm * halfH * 0.92;
-        if (i < 12) sumVpd[i] += st.vpd_kpa;
+        p.curveY[i] = lerp(yBot, yTop, areaFrac);
       }
       const pk = Math.min(maxIdx, p.peakStepIdx);
       p.hitX = p.curveX[pk];
@@ -1673,76 +1666,45 @@ export class EmberEngine {
       p.hitR = 14;
 
       if (p === focusFire) continue;
-      const baseA = p.alpha * wEnv * dimMul * baseScale;
+      const baseA = p.alpha * wEnv * dimMul * Math.min(0.95, baseScale * 0.72);
+
+      // Smooth quadratic curve from Ignition (x0, yBot) -> step points (NO opaque yellow wall!)
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-
-      // Soft glowing translucent flame-ribbon body between upper surge & lower FRP pulse
-      if (maxIdx >= 1) {
-        ctx.fillStyle = col;
-        ctx.globalAlpha = Math.min(0.16, baseA * 0.065);
-        ctx.beginPath();
-        ctx.moveTo(p.curveX[0], yMid);
-        for (let i = 0; i <= maxIdx; i++) ctx.lineTo(p.curveX[i], topY[i]);
-        for (let i = maxIdx; i >= 0; i--) ctx.lineTo(p.curveX[i], botY[i]);
-        ctx.closePath();
-        ctx.fill();
-
-        // Smooth luminous upper surge filament & lower FRP filament
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.05;
-        ctx.globalAlpha = Math.min(0.75, baseA * 0.42);
-        ctx.beginPath();
-        for (let i = 0; i <= maxIdx; i++) {
-          if (i === 0) ctx.moveTo(p.curveX[i], topY[i]);
-          else ctx.lineTo(p.curveX[i], topY[i]);
-        }
-        ctx.stroke();
-
-        ctx.lineWidth = 0.9;
-        ctx.globalAlpha = Math.min(0.6, baseA * 0.3);
-        ctx.beginPath();
-        for (let i = 0; i <= maxIdx; i++) {
-          if (i === 0) ctx.moveTo(p.curveX[i], botY[i]);
-          else ctx.lineTo(p.curveX[i], botY[i]);
-        }
-        ctx.stroke();
-      }
-    }
-
-    // Subtle atmospheric VPD breath curve when Weather Overlay is enabled
-    if (showWx && nCohort > 0) {
-      const g = this.geos[h];
-      const x0 = g.px0 * z + tx;
-      const x1 = g.px1 * z + tx;
-      const yMid = ((g.py0 + g.py1) * 0.5) * z + ty;
-      const halfH = ((g.py1 - g.py0) * 0.42) * z;
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = '#38BDF8';
-      ctx.setLineDash([3, 6]);
-      ctx.lineWidth = 1.3;
-      ctx.globalAlpha = wEnv * 0.5;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.05;
+      ctx.globalAlpha = Math.min(0.68, baseA * 0.55);
       ctx.beginPath();
-      for (let i = 0; i < 12; i++) {
-        const sx = lerp(x0, x1, i / 11);
-        const sy = yMid - clamp01(sumVpd[i] / nCohort / 6.5) * halfH;
-        if (i === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
+      ctx.moveTo(x0, yBot);
+      for (let i = 0; i <= maxIdx; i++) {
+        if (i === 0) {
+          ctx.lineTo(p.curveX[0], p.curveY[0]);
+        } else {
+          const mx = (p.curveX[i - 1] + p.curveX[i]) * 0.5;
+          const my = (p.curveY[i - 1] + p.curveY[i]) * 0.5;
+          ctx.quadraticCurveTo(p.curveX[i - 1], p.curveY[i - 1], mx, my);
+        }
       }
+      if (maxIdx >= 1) ctx.lineTo(p.curveX[maxIdx], p.curveY[maxIdx]);
       ctx.stroke();
-      ctx.setLineDash([]);
+
+      // Subtle glowing ember dot at the fire's peak-heat moment along its curve
+      ctx.fillStyle = '#FEF3C7';
+      ctx.globalAlpha = Math.min(0.8, baseA * 0.7);
+      ctx.beginPath();
+      ctx.arc(p.hitX, p.hitY, 1.8, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
 
-  // ---------- View 4: Atmosphere (Celestial Polar ERA5 Wind & Aridity Compass) ----------
+  // ---------- View 4: Wind (Clean Sweeping Comet-Arcs on a Polar Wind Compass) ----------
 
-  /** Maps ERA5 (spread_deg, wind_kmh) into polar compass coordinates around panel center. */
   private atmoToXY(g: Geo, deg: number, windKmh: number): [number, number] {
     const { z, tx, ty } = this.cam;
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
     const maxR = Math.min(g.vw, g.vh) * 0.4 * z;
-    const r = clamp01(windKmh / 145) * maxR;
+    const r = clamp01(windKmh / 150) * maxR;
     const rad = (deg * Math.PI) / 180;
     return [ox + Math.sin(rad) * r, oy - Math.cos(rad) * r];
   }
@@ -1761,29 +1723,10 @@ export class EmberEngine {
       const oy = g.cy * z + ty;
       const maxR = Math.min(g.vw, g.vh) * 0.4 * z;
 
-      // Concentric wind-force rings (40, 80, 120 km/h)
-      ctx.setLineDash([2, 8]);
-      ctx.lineWidth = 1;
-      for (const [kmh, lbl] of [
-        [40, '40 KM/H · BREEZE'],
-        [80, '80 KM/H · GALE'],
-        [120, '120 KM/H · FOEHN'],
-      ] as const) {
-        const r = (kmh / 145) * maxR;
-        ctx.globalAlpha = a * 0.2;
-        ctx.strokeStyle = kmh >= 120 ? '#FB7185' : '#38BDF8';
-        ctx.beginPath();
-        ctx.arc(ox, oy, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = a * 0.55;
-        ctx.fillStyle = kmh >= 120 ? '#FDA4AF' : '#94A3B8';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(lbl, ox + 6, oy - r - 3);
-      }
-
       // 8-point subtle compass rays
+      ctx.setLineDash([2, 8]);
       ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 0.8;
       ctx.globalAlpha = a * 0.1;
       for (let i = 0; i < 8; i++) {
         const ang = (i * Math.PI) / 4;
@@ -1792,24 +1735,61 @@ export class EmberEngine {
         ctx.lineTo(ox + Math.sin(ang) * maxR, oy - Math.cos(ang) * maxR);
         ctx.stroke();
       }
-      ctx.setLineDash([]);
 
-      // Cardinal wind-push compass labels
+      // Concentric wind-speed rings (40, 80, 120 km/h) with crisp pill labels along NW diagonal (always legible!)
+      for (const [kmh, lbl] of [
+        [40, '40 KM/H'],
+        [80, '80 KM/H · GALE'],
+        [120, '120 KM/H · EXTREME'],
+      ] as const) {
+        const r = (kmh / 150) * maxR;
+        ctx.setLineDash([2, 7]);
+        ctx.globalAlpha = a * 0.22;
+        ctx.strokeStyle = kmh >= 120 ? '#FB7185' : '#38BDF8';
+        ctx.beginPath();
+        ctx.arc(ox, oy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Dark pill badge placed along upper-left (-45° NW) so labels are never buried in clusters
+        const lx = ox - r * 0.707;
+        const ly = oy - r * 0.707;
+        const tw = ctx.measureText(lbl).width;
+        ctx.globalAlpha = a * 0.82;
+        ctx.fillStyle = '#08090C';
+        ctx.beginPath();
+        ctx.roundRect(lx - tw / 2 - 5, ly - 8, tw + 10, 15, 4);
+        ctx.fill();
+        ctx.globalAlpha = a * 0.78;
+        ctx.fillStyle = kmh >= 120 ? '#FDA4AF' : '#93C5FD';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, lx, ly);
+      }
+
+      // Cardinal direction labels
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#BAE6FD';
-      ctx.globalAlpha = a * 0.6;
-      const cardR = maxR + 16;
-      ctx.fillText('N', ox, oy - cardR);
-      ctx.fillText('S', ox, oy + cardR);
+      ctx.fillStyle = '#CBD5E1';
+      ctx.globalAlpha = a * 0.65;
+      const cardR = maxR + 18;
+      ctx.fillText('PUSHED NORTH', ox, oy - cardR);
+      ctx.fillText('SOUTH', ox, oy + cardR);
       ctx.fillText('E', ox + cardR, oy);
       ctx.fillText('W', ox - cardR, oy);
 
-      // Calm core dot
-      ctx.globalAlpha = a * 0.7;
+      // Plain-English top-left whisper
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#93C5FD';
+      ctx.globalAlpha = a * 0.58;
+      ctx.fillText('OUTWARD = STRONGER PEAK WIND · CURVE = WIND SHIFT DURING FIRE', g.px0 * z + tx, g.py0 * z + ty - 6);
+
+      // Calm center origin
+      ctx.globalAlpha = a * 0.85;
       ctx.fillStyle = '#38BDF8';
       ctx.beginPath();
-      ctx.arc(ox, oy, 2.5, 0, Math.PI * 2);
+      ctx.arc(ox, oy, 2.8, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -1836,55 +1816,57 @@ export class EmberEngine {
       const { fracStep } = this.stepFraction(p, progress);
       if (fracStep < 0) continue;
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
+      const progFrac = (maxIdx + 1) / p.nSteps;
 
       const ox = g.cx * z + tx;
       const oy = g.cy * z + ty;
-      for (let i = 0; i <= maxIdx; i++) {
-        const st = p.w.steps[i];
-        const [sx, sy] = this.atmoToXY(g, st.spread_deg, st.wind_kmh);
-        p.curveX[i] = sx;
-        p.curveY[i] = sy;
+
+      // Single graceful curved comet-arc from calm center -> initial wind bearing -> peak wind & final bearing
+      const deg0 = p.w.steps[0].spread_deg;
+      const deg1 = p.w.steps[maxIdx].spread_deg;
+      const peakW = p.w.peak_wind_kmh * progFrac;
+      const [ex, ey] = this.atmoToXY(g, deg1, peakW);
+      // Control point along initial direction at 55% peak wind -> smooth graceful curve showing wind shift!
+      const [cpx, cpy] = this.atmoToXY(g, deg0, peakW * 0.55);
+
+      // Sample points along the smooth quadratic Bézier into curveX/curveY so the ENTIRE arc is 100% hoverable!
+      for (let i = 0; i < p.nSteps; i++) {
+        const t = i / (p.nSteps - 1);
+        const mt = 1 - t;
+        p.curveX[i] = mt * mt * ox + 2 * mt * t * cpx + t * t * ex;
+        p.curveY[i] = mt * mt * oy + 2 * mt * t * cpy + t * t * ey;
       }
-      const pk = Math.min(maxIdx, p.peakStepIdx);
-      p.hitX = p.curveX[pk];
-      p.hitY = p.curveY[pk];
+      p.hitX = ex;
+      p.hitY = ey;
       p.hitR = 12;
 
       if (p === focusFire) continue;
-      const baseA = p.alpha * wWx * dimMul * Math.min(1.15, baseScale * 1.15);
+      const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
+      const baseA = p.alpha * wWx * dimMul * Math.min(1.1, baseScale * 0.95);
 
-      // Flowing wind-stream filament from calm center -> daily wind shifts -> blowup peak
-      const stPk = p.w.steps[pk];
-      const col = metricColor(colorBy, stPk.frp_mw, stPk.dnbr, stPk.fwi);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 0.8;
-      ctx.globalAlpha = Math.min(0.45, baseA * 0.24);
+      // Tapered luminous comet gradient from calm center -> blazing peak wind tip
+      const grad = ctx.createLinearGradient(ox, oy, ex, ey);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+      grad.addColorStop(0.6, col);
+      grad.addColorStop(1, '#FEF3C7');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.25;
+      ctx.globalAlpha = Math.min(0.78, baseA * 0.62);
       ctx.beginPath();
       ctx.moveTo(ox, oy);
-      ctx.lineTo(p.curveX[0], p.curveY[0]);
+      ctx.quadraticCurveTo(cpx, cpy, ex, ey);
       ctx.stroke();
 
-      for (let i = 1; i <= maxIdx; i++) {
-        const st = p.w.steps[i];
-        ctx.strokeStyle = metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
-        ctx.lineWidth = 1.0 + clamp01(st.vpd_kpa / 7.5) * 2.2;
-        ctx.globalAlpha = Math.min(0.85, baseA * (0.25 + 0.55 * (i / p.nSteps)));
-        ctx.beginPath();
-        ctx.moveTo(p.curveX[i - 1], p.curveY[i - 1]);
-        ctx.lineTo(p.curveX[i], p.curveY[i]);
-        ctx.stroke();
-      }
-
-      // Glowing ember pearl at peak blowup wind state, sized by VPD dryness
-      const pearlR = (3.2 + clamp01(p.w.peak_vpd_kpa / 8) * 5.5) * Math.sqrt(z);
-      const aura = ctx.createRadialGradient(p.hitX, p.hitY, 0.5, p.hitX, p.hitY, pearlR * 2.1);
-      aura.addColorStop(0, '#FEF3C7');
-      aura.addColorStop(0.4, col);
-      aura.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = aura;
-      ctx.globalAlpha = Math.min(0.9, baseA * 0.78);
+      // Crisp small ember pearl at peak wind tip (no muddy oversized smudge)
+      ctx.fillStyle = col;
+      ctx.globalAlpha = Math.min(0.95, baseA * 0.85);
       ctx.beginPath();
-      ctx.arc(p.hitX, p.hitY, pearlR * 2.1, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 3.0 * Math.sqrt(z), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FEF3C7';
+      ctx.globalAlpha = Math.min(0.95, baseA * 0.9);
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.3 * Math.sqrt(z), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -2165,63 +2147,66 @@ export class EmberEngine {
       ctx.arc(ox, oy, 3.8, 0, Math.PI * 2);
       ctx.fill();
     } else if (wFrp > 0.4) {
-      const { z, ty } = this.cam;
-      const yBot = g.py1 * z + ty;
+      const { z } = this.cam;
       const bx = p.hitX;
       const by = p.hitY;
-      const bloomR = Math.max(14, p.hitR);
+      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
+      const scalePx = (7 + areaNorm * 17) * Math.sqrt(z);
 
-      // Glowing white-gold stem from ash horizon up to bloom
-      ctx.strokeStyle = 'rgba(254, 243, 199, 0.75)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(bx, yBot);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
-
-      // Highlighted sculptural isochrone flower
-      const rad = p.w.steps[maxIdx].radii_km;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.18)';
-      ctx.shadowColor = 'rgba(254, 240, 138, 0.9)';
-      ctx.shadowBlur = 14;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      for (let a = 0; a < N_ANGLES; a++) {
-        const rr = rad[a] * p.eqScale * bloomR * 0.76;
-        const x = bx + COS_A[a] * rr;
-        const y = by + SIN_A[a] * rr;
-        if (a === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
+      // Highlighted interior-filled silhouette (zero bleed outside perimeter!)
+      this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx * 1.12);
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.28)';
       ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.shadowColor = 'rgba(254, 240, 138, 0.85)';
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 2;
       ctx.stroke();
       ctx.shadowBlur = 0;
 
+      // Crisp inline fire name label directly above the silhouette
+      ctx.font = '10.5px "JetBrains Mono", ui-monospace, monospace';
       ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`${p.w.name} (${p.w.year})`, bx, by - scalePx * 1.25 - 6);
     } else if (wWx > 0.4 || wEnv > 0.4) {
+      const { z, tx, ty } = this.cam;
       ctx.strokeStyle = '#FFFFFF';
       ctx.shadowColor = 'rgba(255,255,255,0.8)';
       ctx.shadowBlur = 10;
       ctx.lineWidth = 2.4;
       ctx.globalAlpha = 1;
       ctx.beginPath();
-      for (let i = 0; i <= maxIdx; i++) {
-        if (i === 0) ctx.moveTo(p.curveX[i], p.curveY[i]);
-        else ctx.lineTo(p.curveX[i], p.curveY[i]);
+      if (wEnv > 0.4) {
+        ctx.moveTo(g.px0 * z + tx, (g.py1 - 6) * z + ty);
+        for (let i = 0; i <= maxIdx; i++) {
+          if (i === 0) ctx.lineTo(p.curveX[0], p.curveY[0]);
+          else {
+            const mx = (p.curveX[i - 1] + p.curveX[i]) * 0.5;
+            const my = (p.curveY[i - 1] + p.curveY[i]) * 0.5;
+            ctx.quadraticCurveTo(p.curveX[i - 1], p.curveY[i - 1], mx, my);
+          }
+        }
+        if (maxIdx >= 1) ctx.lineTo(p.curveX[maxIdx], p.curveY[maxIdx]);
+      } else {
+        for (let i = 0; i < p.nSteps; i++) {
+          if (i === 0) ctx.moveTo(p.curveX[i], p.curveY[i]);
+          else ctx.lineTo(p.curveX[i], p.curveY[i]);
+        }
       }
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Peak marker
+      // Peak marker + inline name
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
       ctx.arc(p.hitX, p.hitY, 4.2, 0, Math.PI * 2);
       ctx.fill();
+      ctx.font = '10.5px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${p.w.name}`, p.hitX + 9, p.hitY);
     } else if (wMap > 0.4) {
       ctx.strokeStyle = '#FFFFFF';
       ctx.shadowColor = 'rgba(255,255,255,0.85)';
@@ -2294,7 +2279,8 @@ export class EmberEngine {
       return;
     }
     let best: Prepared | null = null;
-    let bestD2 = mode === 'isochrone' ? 14 * 14 : 18 * 18;
+    let bestD2 = mode === 'isochrone' ? 14 * 14 : mode === 'map' || mode === 'frp' ? Infinity : 20 * 20;
+    const { z, tx, ty } = this.cam;
 
     for (const p of this.fires) {
       if (!p.target || p.alpha < 0.5) continue;
@@ -2317,6 +2303,14 @@ export class EmberEngine {
           best = p;
         }
       } else {
+        if (mode === 'envelope') {
+          const g = this.geos[p.grp];
+          const d0 = segDist2(ptr.x, ptr.y, g.px0 * z + tx, (g.py1 - 6) * z + ty, p.curveX[0], p.curveY[0]);
+          if (d0 < bestD2) {
+            bestD2 = d0;
+            best = p;
+          }
+        }
         for (let i = 1; i < p.nSteps; i++) {
           const d2 = segDist2(ptr.x, ptr.y, p.curveX[i - 1], p.curveY[i - 1], p.curveX[i], p.curveY[i]);
           if (d2 < bestD2) {
