@@ -533,7 +533,7 @@ export default function App() {
                 </span>
                 <Segmented label="Directionality" value={align} options={ALIGN_OPTIONS} onChange={setAlign} />
               </div>
-              <div className={`space-y-1 transition-opacity ${mode === 'map' || mode === 'frp' || mode === 'weather' ? 'opacity-40' : ''}`}>
+              <div className={`space-y-1 transition-opacity ${mode === 'map' ? 'opacity-40' : ''}`}>
                 <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
                   Spread Scale
                 </span>

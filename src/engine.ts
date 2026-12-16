@@ -1017,9 +1017,9 @@ export class EmberEngine {
       }
       if (wIso > 0.01)
         this.drawIsochroneLayer(h, wIso, wsReal, wsEq, wsDist, wsWind, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
-      if (wFrp > 0.01) this.drawFrpLayer(h, wFrp, swapE, colorBy, progress, dimMul, baseScale, focusFire);
+      if (wFrp > 0.01) this.drawFrpLayer(h, wFrp, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, focusFire);
       if (wEnv > 0.01) this.drawEnvelopeLayer(h, wEnv, wsReal, swapE, colorBy, progress, dimMul, baseScale, showWx, focusFire);
-      if (wWx > 0.01) this.drawWeatherLayer(h, wWx, swapE, colorBy, progress, dimMul, baseScale, focusFire);
+      if (wWx > 0.01) this.drawWeatherLayer(h, wWx, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, focusFire);
       if (wMap > 0.01) this.drawMapLayer(h, wMap, swapE, colorBy, progress, dimMul, baseScale, focusFire);
       if (clipSplit) ctx.restore();
     }
@@ -1519,8 +1519,17 @@ export class EmberEngine {
     ctx.restore();
   }
 
+  /** Computes px-per-km scale for miniature fire silhouettes in Flare & Wind views honoring Spread Scale. */
+  private miniPxPerKm(p: Prepared, wsReal: number, wsEq: number, wsDist: number, baseSizePx: number): number {
+    const { z } = this.cam;
+    const sz = baseSizePx * Math.sqrt(z);
+    // Equal area: canonical equal footprint area; Equal distance: fixed head-fire reach; Real km: true km proportion
+    const realPxPerKm = (sz * 1.65) / this.reach90;
+    return wsReal * realPxPerKm + wsEq * (sz * p.eqScale) + wsDist * (sz * 1.45 * p.distScale);
+  }
+
   /** Traces a fire's actual smooth closed silhouette centered on its own geometric centroid (wind-aligned to match Spread). */
-  private traceCenteredSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, scalePx: number): void {
+  private traceCenteredSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, pxPerKm: number): number {
     const rad = p.w.steps[stepIdx].radii_km;
     const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
     const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
@@ -1528,20 +1537,29 @@ export class EmberEngine {
     const sinR = Math.sin(p.windRot);
     const xs = new Float32Array(N_ANGLES);
     const ys = new Float32Array(N_ANGLES);
+    let maxR = 0;
     for (let a = 0; a < N_ANGLES; a++) {
       const kx = COS_A[a] * rad[a] - centX;
       const ky = SIN_A[a] * rad[a] - centY;
       const rx = kx * cosR - ky * sinR;
       const ry = kx * sinR + ky * cosR;
-      xs[a] = cx + rx * p.eqScale * scalePx;
-      ys[a] = cy + ry * p.eqScale * scalePx;
+      const dx = rx * pxPerKm;
+      const dy = ry * pxPerKm;
+      xs[a] = cx + dx;
+      ys[a] = cy + dy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) maxR = d;
     }
     this.traceSmoothClosed(xs, ys);
+    return maxR;
   }
 
   private drawFrpLayer(
     h: number,
     wFrp: number,
+    wsReal: number,
+    wsEq: number,
+    wsDist: number,
     swapE: number,
     colorBy: ColorMetric,
     progress: number,
@@ -1550,7 +1568,6 @@ export class EmberEngine {
     focusFire: Prepared | null,
   ): void {
     const { ctx } = this;
-    const { z } = this.cam;
     ctx.save();
 
     // Draw largest silhouettes first so smaller fires sit cleanly ON TOP and are never buried
@@ -1565,19 +1582,18 @@ export class EmberEngine {
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
 
       const [bx, by] = this.flareToXY(g, p.w.area_ha, p.w.peak_frp);
-      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const scalePx = (7 + areaNorm * 16) * Math.sqrt(z);
+      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 13);
 
+      const maxR = this.traceCenteredSilhouette(p, maxIdx, bx, by, pxPerKm);
       p.hitX = bx;
       p.hitY = by;
-      p.hitR = Math.max(12, scalePx * 1.15);
+      p.hitR = Math.max(10, maxR + 2);
 
       if (p === focusFire) continue;
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
       const baseA = p.alpha * wFrp * dimMul;
 
       // Exact same unified style as Spread: subtle translucent luminous fill + crisp thin outline
-      this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
       ctx.globalAlpha = Math.min(0.09, baseA * (0.035 + 0.03 * this.intensity));
@@ -1827,30 +1843,38 @@ export class EmberEngine {
   }
 
   /** Traces a fire silhouette rotated horizontally pointing right (downwind -> +X) for the Wind Tunnel. */
-  private traceWindAlignedRightSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, scalePx: number): void {
+  private traceWindAlignedRightSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, pxPerKm: number): number {
     const rad = p.w.steps[stepIdx].radii_km;
     const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
     const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
-    // p.windRot aligns head-fire to North (-Y); adding +PI/2 rotates head-fire straight East (+X, with the wind!)
     const rot = p.windRot + Math.PI / 2;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
     const xs = new Float32Array(N_ANGLES);
     const ys = new Float32Array(N_ANGLES);
+    let maxR = 0;
     for (let a = 0; a < N_ANGLES; a++) {
       const kx = COS_A[a] * rad[a] - centX;
       const ky = SIN_A[a] * rad[a] - centY;
       const rx = kx * cosR - ky * sinR;
       const ry = kx * sinR + ky * cosR;
-      xs[a] = cx + rx * p.eqScale * scalePx;
-      ys[a] = cy + ry * p.eqScale * scalePx;
+      const dx = rx * pxPerKm;
+      const dy = ry * pxPerKm;
+      xs[a] = cx + dx;
+      ys[a] = cy + dy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) maxR = d;
     }
     this.traceSmoothClosed(xs, ys);
+    return maxR;
   }
 
   private drawWeatherLayer(
     h: number,
     wWx: number,
+    wsReal: number,
+    wsEq: number,
+    wsDist: number,
     swapE: number,
     colorBy: ColorMetric,
     progress: number,
@@ -1874,12 +1898,12 @@ export class EmberEngine {
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
 
       const [bx, by] = this.atmoToXY(g, p.w.peak_wind_kmh, p.w.peak_vpd_kpa);
-      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const scalePx = (7 + areaNorm * 14) * Math.sqrt(z);
+      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 12);
+      const maxR = this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
 
       p.hitX = bx;
       p.hitY = by;
-      p.hitR = Math.max(12, scalePx * 1.15);
+      p.hitR = Math.max(10, maxR + 2);
 
       if (p === focusFire) continue;
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
@@ -1887,8 +1911,8 @@ export class EmberEngine {
 
       // 1. Sleek icy-cyan wind streamline pushing into the fire from the left (length = wind speed!)
       const streamLen = (14 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 44) * Math.sqrt(z);
-      const sx0 = bx - scalePx * 0.7 - streamLen;
-      const sx1 = bx - scalePx * 0.35;
+      const sx0 = bx - maxR * 0.65 - streamLen;
+      const sx1 = bx - maxR * 0.3;
       const sGrad = ctx.createLinearGradient(sx0, by, sx1, by);
       sGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
       sGrad.addColorStop(1, 'rgba(56, 189, 248, 0.75)');
@@ -1901,8 +1925,8 @@ export class EmberEngine {
       ctx.lineTo(sx1, by);
       ctx.stroke();
 
-      // 2. Actual fire silhouette pointing straight right with the wind (exact same style as Spread & Flare!)
-      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, scalePx);
+      // 2. Actual fire silhouette pointing straight right with the wind (honors Spread Scale!)
+      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
       ctx.fillStyle = col;
       ctx.globalAlpha = Math.min(0.09, baseA * (0.035 + 0.03 * this.intensity));
       ctx.fill();
@@ -2163,15 +2187,13 @@ export class EmberEngine {
       ctx.arc(ox, oy, 2.3, 0, Math.PI * 2);
       ctx.fill();
     } else if (wFrp > 0.4) {
-      const { z } = this.cam;
       const bx = p.hitX;
       const by = p.hitY;
-      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const scalePx = (7 + areaNorm * 16) * Math.sqrt(z);
+      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 13);
 
       // Exact same scale (no size jump!) & identical crimson ember fill + outline as Spread
-      this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
-      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, scalePx * 1.2);
+      const maxR = this.traceCenteredSilhouette(p, maxIdx, bx, by, pxPerKm);
+      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, Math.max(10, maxR));
       fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
       fillGrad.addColorStop(0.4, 'rgba(220, 38, 38, 0.16)');
       fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
@@ -2188,13 +2210,13 @@ export class EmberEngine {
       const { z } = this.cam;
       const bx = p.hitX;
       const by = p.hitY;
-      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const scalePx = (7 + areaNorm * 14) * Math.sqrt(z);
+      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 12);
+      const maxR = this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
 
       // Illuminated cyan wind streamline + arrow pushing the fire
       const streamLen = (18 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 48) * Math.sqrt(z);
-      const sx0 = bx - scalePx * 0.7 - streamLen;
-      const sx1 = bx - scalePx * 0.3;
+      const sx0 = bx - maxR * 0.65 - streamLen;
+      const sx1 = bx - maxR * 0.25;
       ctx.strokeStyle = '#38BDF8';
       ctx.fillStyle = '#38BDF8';
       ctx.lineWidth = 1.4;
@@ -2211,8 +2233,8 @@ export class EmberEngine {
       ctx.fill();
 
       // Exact same no-jump crimson fire silhouette highlight as Spread & Flare
-      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, scalePx);
-      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, scalePx * 1.2);
+      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
+      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, Math.max(10, maxR));
       fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
       fillGrad.addColorStop(0.4, 'rgba(220, 38, 38, 0.16)');
       fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
