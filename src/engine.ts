@@ -2040,13 +2040,9 @@ export class EmberEngine {
       // Radial thermal gradient fill inside outermost isochrone
       this.projectRing(p, maxIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
       let maxScreenR = 24;
-      let crestA = 0;
       for (let a = 0; a < N_ANGLES; a++) {
         const d = Math.hypot(tmpX[a] - ox, tmpY[a] - oy);
-        if (d > maxScreenR) {
-          maxScreenR = d;
-          crestA = a;
-        }
+        if (d > maxScreenR) maxScreenR = d;
       }
       // Deep crimson-fire radial body fill (lighter, redder ember wash)
       this.traceSmoothClosed(tmpX, tmpY);
@@ -2078,72 +2074,28 @@ export class EmberEngine {
         this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsWind, colorBy, 1, true);
       }
 
-      // Delicate editorial isochrone timestamp callout at the head-fire crest
-      const stOut = p.w.steps[maxIdx];
-      const cxCrest = tmpX[crestA];
-      const cyCrest = tmpY[crestA];
-      const dxC = cxCrest - ox;
-      const dyC = cyCrest - oy;
-      const lenC = Math.max(1, Math.hypot(dxC, dyC));
-      const lx = cxCrest + (dxC / lenC) * 14;
-      const ly = cyCrest + (dyC / lenC) * 14;
-      ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillStyle = '#FEF3C7';
-      ctx.globalAlpha = 0.85;
-      ctx.textAlign = dxC >= 0 ? 'left' : 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`T+${Math.round(stOut.hour / 24)}d · ${stOut.area_ha.toLocaleString()} ha`, lx, ly);
-
-      // ERA5 prevailing wind vector arrow radiating from pinned ignition origin
+      // Clean ERA5 prevailing wind vector arrow (all numeric telemetry lives in the Hover Card)
       if (showWx) {
         const rot = wsWind * p.windRot;
-        const stCur = p.w.steps[maxIdx];
-        // Use prevailing wind bearing so in Wind-aligned mode the wind arrow points straight UP (0°) for every fire
         const ang = (p.w.prevailing_deg * Math.PI) / 180 + rot;
         const vecLen = Math.min(g.vw, g.vh) * 0.24 * z;
         const vx = ox + Math.sin(ang) * vecLen;
         const vy = oy - Math.cos(ang) * vecLen;
         ctx.strokeStyle = '#38BDF8';
         ctx.fillStyle = '#38BDF8';
-        ctx.lineWidth = 1.4;
-        ctx.globalAlpha = 0.88;
+        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.78;
         ctx.beginPath();
         ctx.moveTo(ox, oy);
         ctx.lineTo(vx, vy);
         ctx.stroke();
-        // Arrowhead
-        const head = 6.5;
+        const head = 6;
         ctx.beginPath();
         ctx.moveTo(vx, vy);
         ctx.lineTo(vx - Math.sin(ang - 0.4) * head, vy + Math.cos(ang - 0.4) * head);
         ctx.lineTo(vx - Math.sin(ang + 0.4) * head, vy + Math.cos(ang + 0.4) * head);
         ctx.closePath();
         ctx.fill();
-        // Crisp pill badge: show compass direction in True bearing mode, or clean Wind/VPD in Wind-aligned mode
-        const fromDeg = p.w.wind_from_deg;
-        const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-        const compass = dirs[Math.round(fromDeg / 45) % 8];
-        const lbl =
-          wsWind > 0.5
-            ? `PREVAILING WIND · ${p.w.peak_wind_kmh} km/h · VPD ${stCur.vpd_kpa} kPa`
-            : `FROM ${compass} ${fromDeg}° · ${p.w.peak_wind_kmh} km/h · VPD ${stCur.vpd_kpa} kPa`;
-        ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
-        const tw = ctx.measureText(lbl).width;
-        const bx = vx + 10;
-        const by = vy - 10;
-        ctx.globalAlpha = 0.88;
-        ctx.fillStyle = '#08090C';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(bx - 6, by - 7, tw + 12, 18, 5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.globalAlpha = 0.95;
-        ctx.fillStyle = '#BAE6FD';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, bx, by + 2);
       }
 
       // Delicate ignition petiole pin
