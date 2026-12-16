@@ -1258,9 +1258,9 @@ export class EmberEngine {
       const [x1, y1] = this.toScreenKm(p, p.midX[s], p.midY[s], g, wsReal, wsEq, wsWind);
       const taper = 1 - (s - 1) / Math.max(1, p.nSteps); // 1.0 at petiole -> ~0.1 at apex
       const st = p.w.steps[Math.min(p.nSteps - 1, s - 1)];
-      ctx.strokeStyle = focused ? '#FEF3C7' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
+      ctx.strokeStyle = focused ? '#FDBA74' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.5 + 0.75 * taper : 0.4 + 0.65 * taper;
-      ctx.globalAlpha = focused ? Math.min(0.75, alpha * (0.35 + 0.4 * taper)) : Math.min(0.55, alpha * (0.24 + 0.3 * taper));
+      ctx.globalAlpha = focused ? Math.min(0.82, alpha * (0.4 + 0.42 * taper)) : Math.min(0.55, alpha * (0.24 + 0.3 * taper));
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
@@ -1274,9 +1274,9 @@ export class EmberEngine {
       const [cx, cy] = this.toScreenKm(p, v.cx, v.cy, g, wsReal, wsEq, wsWind);
       const [x1, y1] = this.toScreenKm(p, v.x1, v.y1, g, wsReal, wsEq, wsWind);
       const st = p.w.steps[v.step];
-      ctx.strokeStyle = focused ? '#FDBA74' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
+      ctx.strokeStyle = focused ? '#F97316' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.6 : 0.45;
-      ctx.globalAlpha = focused ? Math.min(0.48, alpha * 0.42) : Math.min(0.38, alpha * 0.2);
+      ctx.globalAlpha = focused ? Math.min(0.55, alpha * 0.48) : Math.min(0.38, alpha * 0.2);
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cx, cy, x1, y1);
@@ -2030,27 +2030,27 @@ export class EmberEngine {
           crestA = a;
         }
       }
-      // Subtle translucent leaf body fill + whisper-thin organic growth rings
+      // Living fire radial body fill: molten gold core -> flame orange -> ember crimson -> scarlet rim
       this.traceSmoothClosed(tmpX, tmpY);
       const fillGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, maxScreenR);
-      fillGrad.addColorStop(0, 'rgba(254, 240, 138, 0.30)');
-      fillGrad.addColorStop(0.4, 'rgba(249, 115, 22, 0.18)');
-      fillGrad.addColorStop(0.85, 'rgba(185, 28, 28, 0.10)');
-      fillGrad.addColorStop(1, 'rgba(8, 9, 12, 0.03)');
+      fillGrad.addColorStop(0, 'rgba(255, 237, 160, 0.34)');
+      fillGrad.addColorStop(0.32, 'rgba(251, 146, 60, 0.24)');
+      fillGrad.addColorStop(0.7, 'rgba(220, 38, 38, 0.16)');
+      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.06)');
       ctx.fillStyle = fillGrad;
       ctx.fill();
 
-      // Delicate internal growth striations + fine leaf margin outline
+      // Delicate internal ember striations + glowing active fireline margin
       for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
         const isOuter = sIdx === maxIdx;
-        const st = p.w.steps[sIdx];
         this.projectRing(p, sIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
-        ctx.strokeStyle = isOuter ? '#FEF9C3' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
-        ctx.lineWidth = isOuter ? 1.15 : 0.55;
-        ctx.shadowColor = isOuter ? 'rgba(254,240,138,0.55)' : 'transparent';
-        ctx.shadowBlur = isOuter ? 6 : 0;
-        ctx.globalAlpha = isOuter ? 0.9 : 0.12 + 0.24 * (sIdx / Math.max(1, maxIdx));
+        const frac = sIdx / Math.max(1, maxIdx);
+        ctx.strokeStyle = isOuter ? '#FB923C' : frac > 0.6 ? '#EA580C' : '#F59E0B';
+        ctx.lineWidth = isOuter ? 1.2 : 0.55;
+        ctx.shadowColor = isOuter ? 'rgba(249, 115, 22, 0.8)' : 'transparent';
+        ctx.shadowBlur = isOuter ? 8 : 0;
+        ctx.globalAlpha = isOuter ? 0.95 : 0.12 + 0.26 * frac;
         ctx.stroke();
       }
       ctx.shadowBlur = 0;
@@ -2137,14 +2137,14 @@ export class EmberEngine {
       const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
       const scalePx = (7 + areaNorm * 17) * Math.sqrt(z);
 
-      // Highlighted interior-filled silhouette (zero bleed outside perimeter!)
+      // Highlighted fiery interior-filled silhouette (matching Spread)
       this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx * 1.12);
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.28)';
+      ctx.fillStyle = 'rgba(234, 88, 12, 0.34)';
       ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(254, 240, 138, 0.85)';
-      ctx.shadowBlur = 12;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#FB923C';
+      ctx.shadowColor = 'rgba(249, 115, 22, 0.85)';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.shadowBlur = 0;
 
