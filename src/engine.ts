@@ -1476,15 +1476,6 @@ export class EmberEngine {
     const { z } = this.cam;
     ctx.save();
 
-    const LANDMARKS = new Set([
-      'WUS-2023-LAHAINA',
-      'WUS-2018-CAMP',
-      'WUS-2021-DIXIE',
-      'AUS-2009-KILMORE',
-      'CAN-2023-QUEBEC',
-      'WUS-2024-SMOKEHOUSE',
-    ]);
-
     // Draw largest silhouettes first so smaller fires sit cleanly ON TOP and are never buried
     const ordered = this.fires
       .filter((p) => p.grp === h && p.alpha >= 0.005)
@@ -1519,18 +1510,6 @@ export class EmberEngine {
       ctx.lineWidth = 0.9;
       ctx.globalAlpha = Math.min(0.65, baseA * baseScale * 0.72);
       ctx.stroke();
-
-      // Subtle landmark caption for immediate human orientation
-      if (LANDMARKS.has(p.w.id) && !this.curLayout.split && !focusFire) {
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.font = '9.5px "JetBrains Mono", ui-monospace, monospace';
-        ctx.fillStyle = '#E2E8F0';
-        ctx.globalAlpha = p.alpha * wFrp * 0.65;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        const shortName = p.w.name.replace(/ \(.*\)/, '').replace(' Fire', '');
-        ctx.fillText(shortName, bx, by - scalePx * 1.1 - 3);
-      }
     }
     ctx.restore();
   }
