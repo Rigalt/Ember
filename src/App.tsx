@@ -99,9 +99,9 @@ const ALIGN_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ value: AlignMode; label: string }>;
 
 const COLOR_OPTIONS = [
-  { value: 'frp', label: 'FIRMS FRP' },
-  { value: 'severity', label: 'dNBR Sev.' },
-  { value: 'weather', label: 'ERA5 FFWI' },
+  { value: 'frp', label: 'Heat' },
+  { value: 'severity', label: 'Damage' },
+  { value: 'weather', label: 'Weather' },
 ] as const satisfies ReadonlyArray<{ value: ColorMetric; label: string }>;
 
 const LAYOUT_OPTIONS = [
@@ -210,8 +210,6 @@ export default function App() {
   const [severities, setSeverities] = useState<readonly SeverityTier[]>(SEVERITY_TIERS);
   const [intensity, setIntensity] = useState(DEFAULT_INTENSITY);
   const [progress, setProgress] = useState(1);
-  const [showWeatherOverlay, setShowWeatherOverlay] = useState(true);
-  const [showVenation, setShowVenation] = useState(true);
 
   const [pane, setPane] = useState<PaneMode>('both');
   const [hovered, setHovered] = useState<Wildfire | null>(null);
@@ -289,13 +287,13 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setData(data);
-    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay, showVenation });
+    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay: true, showVenation: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
   useEffect(() => {
-    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay, showVenation });
-  }, [mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay, showVenation]);
+    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay: true, showVenation: true });
+  }, [mode, layout, splitBy, scale, align, colorBy, filters, progress]);
 
   useEffect(() => {
     engineRef.current?.setIntensity(intensity);
@@ -364,25 +362,25 @@ export default function App() {
   const legend = useMemo(() => {
     if (colorBy === 'severity') {
       return [
-        { color: SEVERITY_COLORS.low, label: 'Low dNBR' },
+        { color: SEVERITY_COLORS.low, label: 'Light' },
         { color: SEVERITY_COLORS.mod, label: 'Moderate' },
-        { color: SEVERITY_COLORS.high, label: 'High' },
-        { color: SEVERITY_COLORS.extreme, label: 'Extreme' },
+        { color: SEVERITY_COLORS.high, label: 'Severe' },
+        { color: SEVERITY_COLORS.extreme, label: 'Scorched' },
       ];
     }
     if (colorBy === 'weather') {
       return [
-        { color: WEATHER_COLORS.low, label: 'FFWI < 40' },
-        { color: WEATHER_COLORS.mod, label: '40–70' },
-        { color: WEATHER_COLORS.high, label: '70–105' },
-        { color: WEATHER_COLORS.extreme, label: '105+' },
+        { color: WEATHER_COLORS.low, label: 'Breeze' },
+        { color: WEATHER_COLORS.mod, label: 'Gusty' },
+        { color: WEATHER_COLORS.high, label: 'Gale' },
+        { color: WEATHER_COLORS.extreme, label: 'Extreme' },
       ];
     }
     return [
-      { color: FRP_COLORS.low, label: '< 1.2 GW' },
-      { color: FRP_COLORS.mod, label: '1.2–4 GW' },
-      { color: FRP_COLORS.high, label: '4–8 GW' },
-      { color: FRP_COLORS.extreme, label: '8+ GW' },
+      { color: FRP_COLORS.low, label: 'Low' },
+      { color: FRP_COLORS.mod, label: 'High' },
+      { color: FRP_COLORS.high, label: 'Intense' },
+      { color: FRP_COLORS.extreme, label: 'Firestorm' },
     ];
   }, [colorBy]);
 
@@ -608,26 +606,8 @@ export default function App() {
             </p>
           </Section>
 
-          <Section title="Thermal Encoding & Weather">
-            <Segmented label="Color metric" value={colorBy} options={COLOR_OPTIONS} onChange={setColorBy} />
-            <label className="flex cursor-pointer items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 ring-1 ring-white/10">
-              <span className="font-mono text-[10.5px] text-slate-300">ERA5 Wind / VPD Overlay</span>
-              <input
-                type="checkbox"
-                checked={showWeatherOverlay}
-                onChange={(e) => setShowWeatherOverlay(e.target.checked)}
-                className="h-3.5 w-3.5 accent-orange-500"
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 ring-1 ring-white/10">
-              <span className="font-mono text-[10.5px] text-slate-300">Fire Venation (Midrib & Veins)</span>
-              <input
-                type="checkbox"
-                checked={showVenation}
-                onChange={(e) => setShowVenation(e.target.checked)}
-                className="h-3.5 w-3.5 accent-orange-500"
-              />
-            </label>
+          <Section title="Color By">
+            <Segmented label="Color by" value={colorBy} options={COLOR_OPTIONS} onChange={setColorBy} />
           </Section>
 
           <Section title="Isochrone Progression">

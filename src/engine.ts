@@ -45,17 +45,17 @@ export const FRP_COLORS = {
 } as const;
 
 export const SEVERITY_COLORS = {
-  low: '#14B8A6',
-  mod: '#F59E0B',
-  high: '#EF4444',
-  extreme: '#FDA4AF',
+  low: '#10B981',
+  mod: '#14B8A6',
+  high: '#FACC15',
+  extreme: '#F43F5E',
 } as const;
 
 export const WEATHER_COLORS = {
   low: '#38BDF8',
-  mod: '#A78BFA',
-  high: '#F43F5E',
-  extreme: '#FDE047',
+  mod: '#3B82F6',
+  high: '#A855F7',
+  extreme: '#F43F5E',
 } as const;
 
 type ColorStop = readonly [number, number, number, number];
@@ -94,33 +94,33 @@ const FRP_LUT = buildLut(
   14500,
 );
 
-// MTBS dNBR burn severity palette
+// Burn Damage / Severity palette (emerald -> teal -> gold -> scorched magenta across actual dNBR 420–830 range)
 const SEV_LUT = buildLut(
   [
-    [220, 0x0d, 0x94, 0x88],
-    [450, 0xf5, 0x9e, 0x0b],
-    [660, 0xef, 0x44, 0x44],
-    [840, 0xfb, 0x71, 0x85],
-    [1000, 0xff, 0xe4, 0xe6],
+    [400, 0x10, 0xb9, 0x81],
+    [540, 0x14, 0xb8, 0xa6],
+    [655, 0xfa, 0xcc, 0x15],
+    [740, 0xf4, 0x3f, 0x5e],
+    [840, 0xff, 0x80, 0xb5],
   ],
-  1050,
+  850,
 );
 
-// ERA5 Fire Weather Index (FWI) palette
+// Atmospheric Wind & Fire Weather palette (cyan -> cobalt -> vivid violet -> warning rose across actual FFWI 25–145)
 const FWI_LUT = buildLut(
   [
-    [15, 0x38, 0xbd, 0xf8],
-    [45, 0xa7, 0x8b, 0xfa],
-    [78, 0xf4, 0x3f, 0x5e],
-    [115, 0xfd, 0xe0, 0x47],
-    [140, 0xfe, 0xf9, 0xc3],
+    [25, 0x38, 0xbd, 0xf8],
+    [60, 0x3b, 0x82, 0xf6],
+    [95, 0xa8, 0x55, 0xf7],
+    [125, 0xf4, 0x3f, 0x5e],
+    [145, 0xfd, 0xa4, 0xaf],
   ],
   145,
 );
 
 export function metricColor(metric: ColorMetric, frp: number, dnbr: number, fwi: number): string {
   if (metric === 'severity') {
-    return SEV_LUT[Math.max(0, Math.min(255, Math.round((dnbr / 1050) * 255)))];
+    return SEV_LUT[Math.max(0, Math.min(255, Math.round((dnbr / 850) * 255)))];
   }
   if (metric === 'weather') {
     return FWI_LUT[Math.max(0, Math.min(255, Math.round((fwi / 145) * 255)))];
