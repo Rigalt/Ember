@@ -1319,48 +1319,32 @@ export class EmberEngine {
 
       if (p === focusFire) continue;
 
-      // Draw nested isochrones with dual-pass optical bloom on the outermost active front
+      const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
       const baseA = p.alpha * wIso * dimMul * baseScale;
-      for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
-        const isOuter = sIdx === maxIdx;
-        if (!isOuter && sIdx % 3 !== 1) continue;
-        const st = p.w.steps[sIdx];
-        this.projectRing(p, sIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
-        this.traceSmoothClosed(tmpX, tmpY);
-        const col = metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
-        ctx.strokeStyle = col;
-        if (isOuter) {
-          // Pass 1: wide atmospheric thermal halo
-          ctx.lineWidth = growing ? 5.5 : 4.2;
-          ctx.globalAlpha = Math.min(0.45, baseA * (growing ? 0.24 : 0.12));
-          ctx.stroke();
-          // Pass 2: crisp incandescent filament
-          ctx.lineWidth = growing ? 1.75 : 1.15;
-          ctx.globalAlpha = Math.min(0.88, baseA * (growing ? 0.9 : 0.48));
-          ctx.stroke();
 
-          // Subtle head-fire ember node at the farthest downwind crest
-          if (growing || p.w.peak_frp >= 9000) {
-            let bestA = 0;
-            let bestR = -1;
-            const rad = st.radii_km;
-            for (let a = 0; a < N_ANGLES; a++) {
-              if (rad[a] > bestR) {
-                bestR = rad[a];
-                bestA = a;
-              }
-            }
-            ctx.fillStyle = '#FEF08A';
-            ctx.globalAlpha = Math.min(0.9, baseA * (growing ? 0.95 : 0.55));
-            ctx.beginPath();
-            ctx.arc(tmpX[bestA], tmpY[bestA], growing ? 2.2 : 1.5, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else {
-          ctx.lineWidth = 0.7;
-          ctx.globalAlpha = Math.min(0.55, baseA * 0.16);
-          ctx.stroke();
-        }
+      // Unified filled-leaf silhouette: rich translucent interior fill + crisp thin outline
+      this.traceSmoothClosed(p.polyX, p.polyY);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = col;
+      // Rich per-fire fill that stays vibrant when 65 leaves overlap without washing out to white
+      ctx.globalAlpha = Math.min(0.68, p.alpha * wIso * dimMul * (0.14 + 0.14 * this.intensity));
+      ctx.fill();
+
+      // Thin crisp luminous outline (matching Flare)
+      ctx.globalCompositeOperation = 'screen';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = growing ? 1.65 : 1.05;
+      ctx.globalAlpha = Math.min(0.92, baseA * (growing ? 0.92 : 0.62));
+      ctx.stroke();
+
+      // Subtle mid-progression contour inside the leaf
+      if (maxIdx >= 4) {
+        const midIdx = Math.floor(maxIdx * 0.52);
+        this.projectRing(p, midIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
+        this.traceSmoothClosed(tmpX, tmpY);
+        ctx.lineWidth = 0.65;
+        ctx.globalAlpha = Math.min(0.35, baseA * 0.18);
+        ctx.stroke();
       }
 
       if (showVenation) {
@@ -1459,19 +1443,22 @@ export class EmberEngine {
     ctx.restore();
   }
 
-  /** Traces a fire's actual smooth closed silhouette centered on its own geometric centroid (zero outside-perimeter bleed). */
+  /** Traces a fire's actual smooth closed silhouette centered on its own geometric centroid (wind-aligned to match Spread). */
   private traceCenteredSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, scalePx: number): void {
     const rad = p.w.steps[stepIdx].radii_km;
-    // Center silhouette on its geometric centroid so the shape sits squarely on (cx, cy)
     const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
     const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
+    const cosR = Math.cos(p.windRot);
+    const sinR = Math.sin(p.windRot);
     const xs = new Float32Array(N_ANGLES);
     const ys = new Float32Array(N_ANGLES);
     for (let a = 0; a < N_ANGLES; a++) {
       const kx = COS_A[a] * rad[a] - centX;
       const ky = SIN_A[a] * rad[a] - centY;
-      xs[a] = cx + kx * p.eqScale * scalePx;
-      ys[a] = cy + ky * p.eqScale * scalePx;
+      const rx = kx * cosR - ky * sinR;
+      const ry = kx * sinR + ky * cosR;
+      xs[a] = cx + rx * p.eqScale * scalePx;
+      ys[a] = cy + ry * p.eqScale * scalePx;
     }
     this.traceSmoothClosed(xs, ys);
   }
@@ -1490,7 +1477,6 @@ export class EmberEngine {
     const { z } = this.cam;
     ctx.save();
 
-    // Subtle landmark names so laypeople immediately have recognizable anchors
     const LANDMARKS = new Set([
       'WUS-2023-LAHAINA',
       'WUS-2018-CAMP',
@@ -1500,8 +1486,12 @@ export class EmberEngine {
       'WUS-2024-SMOKEHOUSE',
     ]);
 
-    for (const p of this.fires) {
-      if (p.grp !== h || p.alpha < 0.005) continue;
+    // Draw largest silhouettes first so smaller fires sit cleanly ON TOP and are never buried
+    const ordered = this.fires
+      .filter((p) => p.grp === h && p.alpha >= 0.005)
+      .sort((a, b) => b.w.area_ha - a.w.area_ha);
+
+    for (const p of ordered) {
       const g = this.geoFor(p, swapE);
       const { fracStep } = this.stepFraction(p, progress);
       if (fracStep < 0) continue;
@@ -1509,7 +1499,7 @@ export class EmberEngine {
 
       const [bx, by] = this.flareToXY(g, p.w.area_ha, p.w.peak_frp);
       const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const scalePx = (7 + areaNorm * 17) * Math.sqrt(z);
+      const scalePx = (7 + areaNorm * 16) * Math.sqrt(z);
 
       p.hitX = bx;
       p.hitY = by;
@@ -1517,17 +1507,19 @@ export class EmberEngine {
 
       if (p === focusFire) continue;
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      const baseA = p.alpha * wFrp * dimMul * Math.min(1.15, baseScale * 1.15);
+      const baseA = p.alpha * wFrp * dimMul;
 
-      // Clean interior-only fill clipped STRICTLY inside the fire's actual silhouette (no outside bleed!)
-      ctx.globalCompositeOperation = 'screen';
+      // Exact same unified style as Spread: high-opacity interior fill + crisp thin luminous outline
       this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
+      ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.24, baseA * 0.16);
+      ctx.globalAlpha = Math.min(0.76, baseA * (0.48 + 0.18 * this.intensity));
       ctx.fill();
+
+      ctx.globalCompositeOperation = 'screen';
       ctx.strokeStyle = col;
-      ctx.lineWidth = 1.15;
-      ctx.globalAlpha = Math.min(0.92, baseA * 0.78);
+      ctx.lineWidth = 1.05;
+      ctx.globalAlpha = Math.min(0.95, baseA * Math.max(0.75, baseScale));
       ctx.stroke();
 
       // Subtle landmark caption for immediate human orientation
@@ -1535,7 +1527,7 @@ export class EmberEngine {
         ctx.globalCompositeOperation = 'source-over';
         ctx.font = '9.5px "JetBrains Mono", ui-monospace, monospace';
         ctx.fillStyle = '#E2E8F0';
-        ctx.globalAlpha = p.alpha * wFrp * 0.58;
+        ctx.globalAlpha = p.alpha * wFrp * 0.65;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         const shortName = p.w.name.replace(/ \(.*\)/, '').replace(' Fire', '');
