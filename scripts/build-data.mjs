@@ -21,11 +21,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE_DIR = join(ROOT, 'scripts', '.cache');
 const ERA5_CACHE = join(CACHE_DIR, 'era5-weather.json');
 const EONET_CACHE = join(CACHE_DIR, 'eonet-wildfires.json');
+const MTBS_CACHE = join(CACHE_DIR, 'mtbs-wildfires.json');
+const EFFIS_CACHE = join(CACHE_DIR, 'effis-wildfires.json');
 const LAND_PATH = join(ROOT, 'src', 'land.ts');
 const OUT_PATH = join(ROOT, 'public', 'wildfires.json');
 
-const N_STEPS = 12;
-const N_ANGLES = 24;
+const N_STEPS = 10;
+const N_ANGLES = 18;
 const D_THETA = (Math.PI * 2) / N_ANGLES;
 
 /**
@@ -720,7 +722,7 @@ function buildEvent(ev, era5Daily) {
 
     const finalRadii = [];
     for (let a = 0; a < N_ANGLES; a++) {
-      const val = +(prevRadii[a] + hi * (trial[a] - prevRadii[a])).toFixed(3);
+      const val = +(prevRadii[a] + hi * (trial[a] - prevRadii[a])).toFixed(2);
       prevRadii[a] = val;
       finalRadii.push(val);
     }
@@ -1024,24 +1026,163 @@ async function loadEonetEvents(land) {
   return collected;
 }
 
+function titleCaseName(s) {
+  return String(s || 'Wildfire')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
+/** Fetch real USFS/USGS MTBS wildfires >= 45,000 acres (2002–2026) from official ArcGIS MapServer. */
+async function loadMtbsEvents(land) {
+  if (existsSync(MTBS_CACHE)) {
+    try {
+      const cached = JSON.parse(readFileSync(MTBS_CACHE, 'utf8'));
+      if (Array.isArray(cached) && cached.length > 0) return cached;
+    } catch {
+      // refetch
+    }
+  }
+  if (process.env.EMBER_OFFLINE === '1') return [];
+  const url =
+    "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MTBS_01/MapServer/62/query" +
+    "?where=FIRE_TYPE%3D%27Wildfire%27+AND+ACRES%3E%3D45000+AND+IG_DATE%3E%3DDATE+%272002-01-01%27" +
+    "&outFields=fire_id,fire_name,ig_date,latitude,longitude,acres,low_threshold,moderate_threshold,high_threshold" +
+    "&orderByFields=acres+DESC&resultRecordCount=360&returnGeometry=false&f=json";
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const out = [];
+    for (const f of json.features || []) {
+      const a = f.attributes || {};
+      const lat = Number(a.latitude);
+      const lon = Number(a.longitude);
+      const acres = Number(a.acres);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(acres) || acres < 45000) continue;
+      if (!isOnLand(lon, lat, land)) continue;
+      const start = a.ig_date ? new Date(a.ig_date).toISOString().slice(0, 10) : '2015-07-15';
+      const stateCode = String(a.fire_id || '').slice(0, 2) || 'US';
+      const rawName = titleCaseName(a.fire_name || 'MTBS Wildfire');
+      const name = rawName.endsWith('Fire') || rawName.endsWith('Complex') ? rawName : `${rawName} Fire`;
+      out.push({
+        id: `MTBS-${a.fire_id}`,
+        name,
+        location: `${stateCode}, United States`,
+        start,
+        lat,
+        lon,
+        area_ha: Math.round(acres * 0.404686),
+        mtbsHighThr: Number(a.high_threshold) > 0 && Number(a.high_threshold) < 1200 ? Number(a.high_threshold) : null,
+      });
+    }
+    if (out.length > 0) writeFileSync(MTBS_CACHE, JSON.stringify(out));
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Fetch real European/Mediterranean wildfires >= 3,500 ha from Copernicus EFFIS WFS. */
+async function loadEffisEvents(land) {
+  if (existsSync(EFFIS_CACHE)) {
+    try {
+      const cached = JSON.parse(readFileSync(EFFIS_CACHE, 'utf8'));
+      if (Array.isArray(cached) && cached.length > 0) return cached;
+    } catch {
+      // refetch
+    }
+  }
+  if (process.env.EMBER_OFFLINE === '1') return [];
+  const url =
+    'https://maps.effis.emergency.copernicus.eu/effis?service=WFS&version=2.0.0&request=GetFeature' +
+    '&typeNames=ms:modis.ba.poly&cql_filter=AREA_HA%3E%3D3500&sortBy=AREA_HA+D&count=180&outputFormat=geojson';
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 18000);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const out = [];
+    for (const f of json.features || []) {
+      const p = f.properties || {};
+      const ha = Number(p.AREA_HA);
+      if (!Number.isFinite(ha) || ha < 3500) continue;
+      // Extract centroid from polygon/multipolygon first ring
+      const geom = f.geometry;
+      let ring = null;
+      if (geom?.type === 'Polygon') ring = geom.coordinates?.[0];
+      else if (geom?.type === 'MultiPolygon') ring = geom.coordinates?.[0]?.[0];
+      if (!Array.isArray(ring) || ring.length === 0) continue;
+      let sLon = 0;
+      let sLat = 0;
+      for (const pt of ring) {
+        sLon += pt[0];
+        sLat += pt[1];
+      }
+      const lon = sLon / ring.length;
+      const lat = sLat / ring.length;
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      if (!isOnLand(lon, lat, land)) continue;
+      const start = String(p.FIREDATE || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || Number(start.slice(0, 4)) < 2002) continue;
+      const place = [p.COMMUNE, p.PROVINCE, p.COUNTRY].filter(Boolean).join(', ');
+      const name = p.COMMUNE ? `${titleCaseName(p.COMMUNE)} Fire` : `${titleCaseName(p.PROVINCE || p.COUNTRY || 'Mediterranean')} Fire`;
+      out.push({
+        id: `EFFIS-${p.id}`,
+        name,
+        location: place || 'Mediterranean',
+        start,
+        lat,
+        lon,
+        area_ha: Math.round(ha),
+      });
+    }
+    if (out.length > 0) writeFileSync(EFFIS_CACHE, JSON.stringify(out));
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function main() {
   mkdirSync(CACHE_DIR, { recursive: true });
   mkdirSync(dirname(OUT_PATH), { recursive: true });
   const land = loadLandPolygons();
   const cache = await loadEra5Cache();
 
-  // Merge 65 curated iconic megafires + real NASA EONET global wildfires (deduplicated by proximity & year)
-  const eonetRaw = await loadEonetEvents(land);
+  // Merge 4 authoritative non-duplicative sources: Curated + USFS/USGS MTBS + Copernicus EFFIS + NASA EONET
+  const [mtbsRaw, effisRaw, eonetRaw] = await Promise.all([
+    loadMtbsEvents(land),
+    loadEffisEvents(land),
+    loadEonetEvents(land),
+  ]);
+
   const merged = [...CATALOG];
-  for (const ev of eonetRaw) {
+  const tryAdd = (ev) => {
     const yr = Number(ev.start.slice(0, 4));
+    if (yr < 2002 || yr > 2026) return false;
+    // Spatial + temporal deduplication: skip any fire within ~0.35° (~38 km) in the same year
     const dup = merged.some(
       (m) =>
-        Math.abs(Number(m.start.slice(0, 4)) - yr) <= 0 &&
-        Math.hypot(m.lat - ev.lat, m.lon - ev.lon) < 0.75,
+        Math.abs(Number(m.start.slice(0, 4)) - yr) === 0 &&
+        Math.hypot(m.lat - ev.lat, m.lon - ev.lon) < 0.38,
     );
-    if (!dup) merged.push(classifyEonetEvent(ev));
-  }
+    if (dup) return false;
+    merged.push(classifyEonetEvent(ev));
+    return true;
+  };
+
+  let nMtbs = 0;
+  for (const ev of mtbsRaw) if (tryAdd(ev)) nMtbs++;
+  let nEffis = 0;
+  for (const ev of effisRaw) if (tryAdd(ev)) nEffis++;
+  let nEonet = 0;
+  for (const ev of eonetRaw) if (tryAdd(ev)) nEonet++;
 
   let fetchedCount = 0;
   const out = [];
@@ -1054,12 +1195,11 @@ async function main() {
   if (fetchedCount > 0) {
     writeFileSync(ERA5_CACHE, JSON.stringify(cache));
   }
-  // Sort chronologically by ignition date
   out.sort((a, b) => a.t0 - b.t0);
   writeFileSync(OUT_PATH, JSON.stringify(out));
   const kb = (Buffer.byteLength(JSON.stringify(out)) / 1024).toFixed(1);
   console.log(
-    `Wrote ${out.length} wildfires (${kb} KB) to ${OUT_PATH} (${CATALOG.length} curated + ${out.length - CATALOG.length} NASA EONET; ${fetchedCount} live ERA5-Archive).`,
+    `Wrote ${out.length} wildfires (${kb} KB) to ${OUT_PATH} (${CATALOG.length} curated + ${nMtbs} MTBS + ${nEffis} EFFIS + ${nEonet} NASA EONET).`,
   );
 }
 

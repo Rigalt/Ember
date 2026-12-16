@@ -17,7 +17,7 @@ const MODES: readonly ViewMode[] = ['isochrone', 'frp', 'envelope', 'weather', '
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 24;
 const MAX_PANELS = 6;
-const N_ANGLES = 24;
+const N_ANGLES = 18;
 const D_THETA = (Math.PI * 2) / N_ANGLES;
 const COS_A = Float32Array.from({ length: N_ANGLES }, (_, i) => Math.sin(i * D_THETA));
 const SIN_A = Float32Array.from({ length: N_ANGLES }, (_, i) => -Math.cos(i * D_THETA));
@@ -1005,8 +1005,8 @@ export class EmberEngine {
     };
 
     const dimMul = 1 - this.focusDim * 0.84;
-    const density = clamp01(Math.pow(24 / Math.max(this.lastCount, 1), 0.42));
-    const baseScale = Math.max(0.32, density) * this.intensity;
+    const density = clamp01(Math.pow(36 / Math.max(this.lastCount, 1), 0.52));
+    const baseScale = Math.max(0.22, density) * this.intensity;
 
     const focusFire = this.hovered ?? this.selected;
 
@@ -1402,9 +1402,9 @@ export class EmberEngine {
       this.traceSmoothClosed(p.polyX, p.polyY);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      // Ultra-light density-aware fill so 147+ overlapping leaves stay airy with delicate crimson gradation
-      const fillDensity = clamp01(Math.pow(65 / Math.max(this.lastCount, 1), 0.55));
-      ctx.globalAlpha = Math.min(0.02, p.alpha * wIso * dimMul * (0.0035 + 0.0045 * this.intensity) * fillDensity);
+      // Ultra-light density-aware fill so 480+ overlapping leaves stay airy with delicate crimson gradation
+      const fillDensity = clamp01(Math.pow(65 / Math.max(this.lastCount, 1), 0.75));
+      ctx.globalAlpha = Math.min(0.018, p.alpha * wIso * dimMul * (0.003 + 0.004 * this.intensity) * fillDensity);
       ctx.fill();
 
       // Thin crisp luminous outline (constant width & brightness while growing and once finished)
