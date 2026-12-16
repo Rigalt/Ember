@@ -1973,6 +1973,36 @@ export class EmberEngine {
     }
   }
 
+  /** Traces a fire's actual burned-area polygon in true geographic orientation on the Map view. */
+  private traceMapArea(p: Prepared, stepIdx: number, sx: number, sy: number, g: Geo): number {
+    const { z } = this.cam;
+    const rad = p.w.steps[stepIdx].radii_km;
+    // True geographic km -> px on equirectangular projection (with latitude cos scaling for longitude)
+    const kmPerDegLat = 111.19;
+    const cosLat = Math.max(0.25, Math.cos((p.mlat * Math.PI) / 180));
+    const pxPerKmLat = (g.mk / kmPerDegLat) * z;
+    // Gentle minimum visual scale at world zoom so real burn shapes stay legible, converging to 1:1 true km when zoomed in
+    const minRadiusPx = 2.6 * Math.pow(z, 0.35);
+    const trueMaxPx = p.maxR * pxPerKmLat;
+    const boost = trueMaxPx < minRadiusPx ? minRadiusPx / Math.max(0.01, trueMaxPx) : 1;
+
+    const xs = new Float32Array(N_ANGLES);
+    const ys = new Float32Array(N_ANGLES);
+    let maxR = 0;
+    for (let a = 0; a < N_ANGLES; a++) {
+      const rPxY = rad[a] * pxPerKmLat * boost;
+      const rPxX = rPxY / cosLat;
+      const dx = COS_A[a] * rPxX;
+      const dy = SIN_A[a] * rPxY;
+      xs[a] = sx + dx;
+      ys[a] = sy + dy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) maxR = d;
+    }
+    this.traceSmoothClosed(xs, ys);
+    return maxR;
+  }
+
   private drawMapLayer(
     h: number,
     wMap: number,
@@ -1980,7 +2010,7 @@ export class EmberEngine {
     colorBy: ColorMetric,
     progress: number,
     dimMul: number,
-    baseScale: number,
+    _baseScale: number,
     focusFire: Prepared | null,
   ): void {
     const { ctx } = this;
@@ -1993,57 +2023,42 @@ export class EmberEngine {
       const g = this.geoFor(p, swapE);
       const { fracStep } = this.stepFraction(p, progress);
       if (fracStep < 0) continue;
+      const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
 
       const sx = (g.cx + p.mlon * g.mk) * z + tx;
       const sy = (g.cy - p.mlat * g.mk) * z + ty;
-      // Compact, land-faithful marker sizing (avoids oversized bubbles spilling over coastlines)
-      const areaFactor = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const coreR = (1.8 + areaFactor * 2.2) * Math.min(2.2, Math.sqrt(z));
-      const glowR = (5.0 + areaFactor * 6.5) * Math.min(2.8, Math.sqrt(z));
+
+      // Render the actual fire area polygon (no pin spot!) in bright, high-visibility flame colors
+      const maxR = this.traceMapArea(p, maxIdx, sx, sy, g);
       p.hitX = sx;
       p.hitY = sy;
-      p.hitR = Math.max(8, glowR);
+      p.hitR = Math.max(7, maxR + 3);
 
       if (p === focusFire) continue;
-      const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      const baseA = p.alpha * wMap * dimMul * Math.min(1.2, baseScale * 1.25);
+      const baseA = p.alpha * wMap * dimMul;
 
-      // Tight thermal glow localized on the landmass
-      const grad = ctx.createRadialGradient(sx, sy, 0.4, sx, sy, glowR);
-      grad.addColorStop(0, col);
-      grad.addColorStop(0.45, col);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = Math.min(0.85, baseA * 0.65);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(sx, sy, glowR, 0, Math.PI * 2);
+      // Brightened high-visibility fill & crisp edge so real burn scars pop clearly on dark landmasses
+      const fillCol =
+        colorBy === 'severity'
+          ? '#FDE047'
+          : colorBy === 'weather'
+            ? '#7DD3FC'
+            : '#FB7185';
+      const strokeCol =
+        colorBy === 'severity'
+          ? '#FEF08A'
+          : colorBy === 'weather'
+            ? '#BAE6FD'
+            : '#FCA5A5';
+
+      ctx.fillStyle = fillCol;
+      ctx.globalAlpha = Math.min(0.68, baseA * (0.32 + 0.22 * this.intensity));
       ctx.fill();
 
-      // Crisp incandescent ignition pinpoint at exact (lon, lat)
-      ctx.fillStyle = '#FEF3C7';
-      ctx.globalAlpha = Math.min(0.95, baseA * 0.9);
-      ctx.beginPath();
-      ctx.arc(sx, sy, coreR * 0.65, 0, Math.PI * 2);
-      ctx.fill();
-
-      // When zoomed in, reveal compact true-orientation isochrone contour around the pin
-      if (z > 1.6) {
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = Math.min(0.9, baseA * clamp01((z - 1.6) / 1.5) * 0.85);
-        const rad = p.w.steps[Math.min(p.nSteps - 1, Math.floor(fracStep))].radii_km;
-        const kmToPx = (g.mk / 111.19) * z * 2.5; // gently exaggerated 2.5x only when zoomed in
-        ctx.beginPath();
-        for (let a = 0; a < N_ANGLES; a += 2) {
-          const rr = Math.max(coreR, rad[a] * kmToPx);
-          const x = sx + COS_A[a] * rr;
-          const y = sy + SIN_A[a] * rr;
-          if (a === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.closePath();
-        ctx.stroke();
-      }
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 0.85;
+      ctx.globalAlpha = Math.min(0.92, baseA * (0.58 + 0.22 * this.intensity));
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -2248,19 +2263,17 @@ export class EmberEngine {
       ctx.textBaseline = 'middle';
       ctx.fillText(`${p.w.name}`, p.hitX + 9, p.hitY);
     } else if (wMap > 0.4) {
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(255,255,255,0.85)';
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = 1.6;
+      // Highlight the actual burned-area silhouette on the map (no circular pin spot)
+      this.traceMapArea(p, maxIdx, p.hitX, p.hitY, g);
+      ctx.fillStyle = 'rgba(252, 165, 165, 0.55)';
+      ctx.fill();
+      ctx.strokeStyle = '#FEF3C7';
+      ctx.shadowColor = 'rgba(249, 115, 22, 0.85)';
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 1.3;
       ctx.globalAlpha = 1;
-      ctx.beginPath();
-      ctx.arc(p.hitX, p.hitY, Math.min(11, Math.max(7, p.hitR * 0.9)), 0, Math.PI * 2);
       ctx.stroke();
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(p.hitX, p.hitY, 2.8, 0, Math.PI * 2);
-      ctx.fill();
     }
 
     ctx.restore();
