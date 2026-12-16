@@ -1041,6 +1041,7 @@ export class EmberEngine {
 
   /** Computes playback/intro/scrub fractional step index (0..nSteps-1) for one fire, or -1 if not yet ignited. */
   private stepFraction(p: Prepared, progress: number): { fracStep: number; growing: boolean } {
+    if (progress <= 0.001) return { fracStep: -1, growing: false };
     const pl = this.play;
     if (pl.active) {
       if (pl.clock < p.w.t0) return { fracStep: -1, growing: false };
@@ -1049,7 +1050,7 @@ export class EmberEngine {
       return { fracStep: eased * (p.nSteps - 1) * progress, growing: f < 1 };
     }
     const easeIntro = 1 - Math.pow(1 - this.intro, 3);
-    return { fracStep: easeIntro * progress * (p.nSteps - 1), growing: false };
+    return { fracStep: easeIntro * progress * (p.nSteps - 1), growing: progress < 1 };
   }
 
   private geoFor(p: Prepared, swapE: number): Geo {

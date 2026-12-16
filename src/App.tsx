@@ -561,13 +561,13 @@ export default function App() {
 
           <Section title="Isochrone Progression">
             <div className="flex items-center gap-2 font-mono text-[10px] text-slate-500">
-              <span>T0</span>
+              <span>0%</span>
               <input
                 id="slider-progress"
                 aria-label="Isochrone expansion progression"
                 type="range"
                 className="em-range min-w-0 flex-1"
-                min={0.08}
+                min={0}
                 max={1}
                 step={0.01}
                 value={progress}
