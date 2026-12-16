@@ -2135,25 +2135,23 @@ export class EmberEngine {
       const bx = p.hitX;
       const by = p.hitY;
       const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
-      const scalePx = (7 + areaNorm * 17) * Math.sqrt(z);
+      const scalePx = (7 + areaNorm * 16) * Math.sqrt(z);
 
-      // Highlighted crimson-fire interior-filled silhouette (matching Spread)
-      this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx * 1.12);
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
+      // Exact same scale (no size jump!) & identical crimson ember fill + outline as Spread
+      this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
+      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, scalePx * 1.2);
+      fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
+      fillGrad.addColorStop(0.4, 'rgba(220, 38, 38, 0.16)');
+      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
+      ctx.fillStyle = fillGrad;
       ctx.fill();
+
       ctx.strokeStyle = '#EF4444';
       ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
       ctx.shadowBlur = 8;
       ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.shadowBlur = 0;
-
-      // Crisp inline fire name label directly above the silhouette
-      ctx.font = '10.5px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`${p.w.name} (${p.w.year})`, bx, by - scalePx * 1.25 - 6);
     } else if (wWx > 0.4 || wEnv > 0.4) {
       const { z, tx, ty } = this.cam;
       ctx.strokeStyle = '#FFFFFF';
