@@ -1659,16 +1659,16 @@ export class EmberEngine {
     ctx.restore();
   }
 
-  // ---------- View 4: Wind (Clean Sweeping Comet-Arcs on a Polar Wind Compass) ----------
+  // ---------- View 4: Wind (Visual Wind Tunnel — Real Fire Silhouettes + Wind Streamlines) ----------
 
-  private atmoToXY(g: Geo, deg: number, windKmh: number): [number, number] {
+  /** Maps (peak_wind_kmh, peak_vpd_kpa) -> (x, y) in a horizontal wind tunnel (wind blowing left -> right). */
+  private atmoToXY(g: Geo, windKmh: number, vpdKpa: number): [number, number] {
     const { z, tx, ty } = this.cam;
-    const ox = g.cx * z + tx;
-    const oy = g.cy * z + ty;
-    const maxR = Math.min(g.vw, g.vh) * 0.4 * z;
-    const r = clamp01(windKmh / 150) * maxR;
-    const rad = (deg * Math.PI) / 180;
-    return [ox + Math.sin(rad) * r, oy - Math.cos(rad) * r];
+    // Left -> Right: Peak Wind Speed (38 km/h -> 152 km/h)
+    const fx = clamp01((windKmh - 36) / 116);
+    // Bottom -> Top: Atmospheric Dryness (VPD 1.0 -> 8.2 kPa)
+    const fy = clamp01((vpdKpa - 1.0) / 7.2);
+    return [lerp(g.px0 + 18, g.px1 - 24, fx) * z + tx, lerp(g.py1 - 26, g.py0 + 28, fy) * z + ty];
   }
 
   private drawWeatherAxes(alpha: number, s: number): void {
@@ -1681,80 +1681,94 @@ export class EmberEngine {
       const a = h === 0 ? alpha : alpha * s;
       if (a < 0.005) continue;
       const g = this.geos[h];
-      const ox = g.cx * z + tx;
-      const oy = g.cy * z + ty;
-      const maxR = Math.min(g.vw, g.vh) * 0.4 * z;
+      const x0 = g.px0 * z + tx;
+      const x1 = g.px1 * z + tx;
+      const yTop = g.py0 * z + ty;
+      const yBot = g.py1 * z + ty;
 
-      // 8-point subtle compass rays
+      // Quiet baseline
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = a;
+      ctx.beginPath();
+      ctx.moveTo(x0, yBot);
+      ctx.lineTo(x1, yBot);
+      ctx.stroke();
+
+      // Vertical wind-speed zones (left -> right)
       ctx.setLineDash([2, 8]);
-      ctx.strokeStyle = '#94A3B8';
+      ctx.strokeStyle = '#38BDF8';
       ctx.lineWidth = 0.8;
-      ctx.globalAlpha = a * 0.1;
-      for (let i = 0; i < 8; i++) {
-        const ang = (i * Math.PI) / 4;
-        ctx.beginPath();
-        ctx.moveTo(ox, oy);
-        ctx.lineTo(ox + Math.sin(ang) * maxR, oy - Math.cos(ang) * maxR);
-        ctx.stroke();
-      }
-
-      // Concentric wind-speed rings (40, 80, 120 km/h) with crisp pill labels along NW diagonal (always legible!)
       for (const [kmh, lbl] of [
-        [40, '40 KM/H'],
+        [45, '45 KM/H · BREEZE'],
         [80, '80 KM/H · GALE'],
-        [120, '120 KM/H · EXTREME'],
+        [115, '115 KM/H · SEVERE'],
+        [145, '145 KM/H · EXTREME'],
       ] as const) {
-        const r = (kmh / 150) * maxR;
-        ctx.setLineDash([2, 7]);
-        ctx.globalAlpha = a * 0.22;
-        ctx.strokeStyle = kmh >= 120 ? '#FB7185' : '#38BDF8';
+        const [gx] = this.atmoToXY(g, kmh, 3);
+        ctx.globalAlpha = a * 0.12;
         ctx.beginPath();
-        ctx.arc(ox, oy, r, 0, Math.PI * 2);
+        ctx.moveTo(gx, yTop + 14);
+        ctx.lineTo(gx, yBot);
         ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Dark pill badge placed along upper-left (-45° NW) so labels are never buried in clusters
-        const lx = ox - r * 0.707;
-        const ly = oy - r * 0.707;
-        const tw = ctx.measureText(lbl).width;
-        ctx.globalAlpha = a * 0.82;
-        ctx.fillStyle = '#08090C';
-        ctx.beginPath();
-        ctx.roundRect(lx - tw / 2 - 5, ly - 8, tw + 10, 15, 4);
-        ctx.fill();
-        ctx.globalAlpha = a * 0.78;
-        ctx.fillStyle = kmh >= 120 ? '#FDA4AF' : '#93C5FD';
+        ctx.globalAlpha = a * 0.6;
+        ctx.fillStyle = kmh >= 115 ? '#FDA4AF' : '#93C5FD';
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, lx, ly);
+        ctx.textBaseline = 'top';
+        ctx.fillText(lbl, gx, yBot + 10);
       }
 
-      // Cardinal direction labels
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#CBD5E1';
-      ctx.globalAlpha = a * 0.65;
-      const cardR = maxR + 18;
-      ctx.fillText('PUSHED NORTH', ox, oy - cardR);
-      ctx.fillText('SOUTH', ox, oy + cardR);
-      ctx.fillText('E', ox + cardR, oy);
-      ctx.fillText('W', ox - cardR, oy);
+      // Horizontal air dryness bands (bottom -> top)
+      ctx.strokeStyle = '#94A3B8';
+      for (const [vpd, lbl] of [
+        [2.5, 'COOLER / HUMID AIR'],
+        [5.0, 'HOT & DRY AIR'],
+        [7.5, 'EXTREME DESERT DRYNESS'],
+      ] as const) {
+        const [, gy] = this.atmoToXY(g, 60, vpd);
+        ctx.globalAlpha = a * 0.09;
+        ctx.beginPath();
+        ctx.moveTo(x0, gy);
+        ctx.lineTo(x1, gy);
+        ctx.stroke();
+        ctx.globalAlpha = a * 0.48;
+        ctx.fillStyle = '#94A3B8';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lbl, x0 + 4, gy - 4);
+      }
+      ctx.setLineDash([]);
 
       // Plain-English top-left whisper
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillStyle = '#93C5FD';
-      ctx.globalAlpha = a * 0.58;
-      ctx.fillText('OUTWARD = STRONGER PEAK WIND · CURVE = WIND SHIFT DURING FIRE', g.px0 * z + tx, g.py0 * z + ty - 6);
-
-      // Calm center origin
-      ctx.globalAlpha = a * 0.85;
-      ctx.fillStyle = '#38BDF8';
-      ctx.beginPath();
-      ctx.arc(ox, oy, 2.8, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = a * 0.65;
+      ctx.fillText('WIND TUNNEL → STRONGER WIND STRETCHES FIRES FURTHER RIGHT · HIGHER = DRIER AIR', x0, yTop - 6);
     }
     ctx.restore();
+  }
+
+  /** Traces a fire silhouette rotated horizontally pointing right (downwind -> +X) for the Wind Tunnel. */
+  private traceWindAlignedRightSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, scalePx: number): void {
+    const rad = p.w.steps[stepIdx].radii_km;
+    const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
+    const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
+    // p.windRot aligns head-fire to North (-Y); adding +PI/2 rotates head-fire straight East (+X, with the wind!)
+    const rot = p.windRot + Math.PI / 2;
+    const cosR = Math.cos(rot);
+    const sinR = Math.sin(rot);
+    const xs = new Float32Array(N_ANGLES);
+    const ys = new Float32Array(N_ANGLES);
+    for (let a = 0; a < N_ANGLES; a++) {
+      const kx = COS_A[a] * rad[a] - centX;
+      const ky = SIN_A[a] * rad[a] - centY;
+      const rx = kx * cosR - ky * sinR;
+      const ry = kx * sinR + ky * cosR;
+      xs[a] = cx + rx * p.eqScale * scalePx;
+      ys[a] = cy + ry * p.eqScale * scalePx;
+    }
+    this.traceSmoothClosed(xs, ys);
   }
 
   private drawWeatherLayer(
@@ -1768,68 +1782,58 @@ export class EmberEngine {
     focusFire: Prepared | null,
   ): void {
     const { ctx } = this;
-    const { z, tx, ty } = this.cam;
+    const { z } = this.cam;
     ctx.save();
-    ctx.globalCompositeOperation = 'screen';
 
-    for (const p of this.fires) {
-      if (p.grp !== h || p.alpha < 0.005) continue;
+    // Draw largest silhouettes first so smaller high-wind fires sit cleanly on top
+    const ordered = this.fires
+      .filter((p) => p.grp === h && p.alpha >= 0.005)
+      .sort((a, b) => b.w.area_ha - a.w.area_ha);
+
+    for (const p of ordered) {
       const g = this.geoFor(p, swapE);
       const { fracStep } = this.stepFraction(p, progress);
       if (fracStep < 0) continue;
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-      const progFrac = (maxIdx + 1) / p.nSteps;
 
-      const ox = g.cx * z + tx;
-      const oy = g.cy * z + ty;
+      const [bx, by] = this.atmoToXY(g, p.w.peak_wind_kmh, p.w.peak_vpd_kpa);
+      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
+      const scalePx = (7 + areaNorm * 14) * Math.sqrt(z);
 
-      // Single graceful curved comet-arc from calm center -> initial wind bearing -> peak wind & final bearing
-      const deg0 = p.w.steps[0].spread_deg;
-      const deg1 = p.w.steps[maxIdx].spread_deg;
-      const peakW = p.w.peak_wind_kmh * progFrac;
-      const [ex, ey] = this.atmoToXY(g, deg1, peakW);
-      // Control point along initial direction at 55% peak wind -> smooth graceful curve showing wind shift!
-      const [cpx, cpy] = this.atmoToXY(g, deg0, peakW * 0.55);
-
-      // Sample points along the smooth quadratic Bézier into curveX/curveY so the ENTIRE arc is 100% hoverable!
-      for (let i = 0; i < p.nSteps; i++) {
-        const t = i / (p.nSteps - 1);
-        const mt = 1 - t;
-        p.curveX[i] = mt * mt * ox + 2 * mt * t * cpx + t * t * ex;
-        p.curveY[i] = mt * mt * oy + 2 * mt * t * cpy + t * t * ey;
-      }
-      p.hitX = ex;
-      p.hitY = ey;
-      p.hitR = 12;
+      p.hitX = bx;
+      p.hitY = by;
+      p.hitR = Math.max(12, scalePx * 1.15);
 
       if (p === focusFire) continue;
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      const baseA = p.alpha * wWx * dimMul * Math.min(1.1, baseScale * 0.95);
+      const baseA = p.alpha * wWx * dimMul;
 
-      // Tapered luminous comet gradient from calm center -> blazing peak wind tip
-      const grad = ctx.createLinearGradient(ox, oy, ex, ey);
-      grad.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
-      grad.addColorStop(0.6, col);
-      grad.addColorStop(1, '#FEF3C7');
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.25;
-      ctx.globalAlpha = Math.min(0.78, baseA * 0.62);
+      // 1. Sleek icy-cyan wind streamline pushing into the fire from the left (length = wind speed!)
+      const streamLen = (14 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 44) * Math.sqrt(z);
+      const sx0 = bx - scalePx * 0.7 - streamLen;
+      const sx1 = bx - scalePx * 0.35;
+      const sGrad = ctx.createLinearGradient(sx0, by, sx1, by);
+      sGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      sGrad.addColorStop(1, 'rgba(56, 189, 248, 0.75)');
+      ctx.globalCompositeOperation = 'screen';
+      ctx.strokeStyle = sGrad;
+      ctx.lineWidth = 0.9;
+      ctx.globalAlpha = Math.min(0.65, baseA * 0.55);
       ctx.beginPath();
-      ctx.moveTo(ox, oy);
-      ctx.quadraticCurveTo(cpx, cpy, ex, ey);
+      ctx.moveTo(sx0, by);
+      ctx.lineTo(sx1, by);
       ctx.stroke();
 
-      // Crisp small ember pearl at peak wind tip (no muddy oversized smudge)
+      // 2. Actual fire silhouette pointing straight right with the wind (exact same style as Spread & Flare!)
+      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, scalePx);
       ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.95, baseA * 0.85);
-      ctx.beginPath();
-      ctx.arc(ex, ey, 3.0 * Math.sqrt(z), 0, Math.PI * 2);
+      ctx.globalAlpha = Math.min(0.09, baseA * (0.035 + 0.03 * this.intensity));
       ctx.fill();
-      ctx.fillStyle = '#FEF3C7';
-      ctx.globalAlpha = Math.min(0.95, baseA * 0.9);
-      ctx.beginPath();
-      ctx.arc(ex, ey, 1.3 * Math.sqrt(z), 0, Math.PI * 2);
-      ctx.fill();
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 0.9;
+      ctx.globalAlpha = Math.min(0.65, baseA * baseScale * 0.72);
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -2131,7 +2135,48 @@ export class EmberEngine {
       ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.shadowBlur = 0;
-    } else if (wWx > 0.4 || wEnv > 0.4) {
+    } else if (wWx > 0.4) {
+      const { z } = this.cam;
+      const bx = p.hitX;
+      const by = p.hitY;
+      const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
+      const scalePx = (7 + areaNorm * 14) * Math.sqrt(z);
+
+      // Illuminated cyan wind streamline + arrow pushing the fire
+      const streamLen = (18 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 48) * Math.sqrt(z);
+      const sx0 = bx - scalePx * 0.7 - streamLen;
+      const sx1 = bx - scalePx * 0.3;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.fillStyle = '#38BDF8';
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.moveTo(sx0, by);
+      ctx.lineTo(sx1, by);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx1 + 4, by);
+      ctx.lineTo(sx1 - 3, by - 3.5);
+      ctx.lineTo(sx1 - 3, by + 3.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Exact same no-jump crimson fire silhouette highlight as Spread & Flare
+      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, scalePx);
+      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, scalePx * 1.2);
+      fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
+      fillGrad.addColorStop(0.4, 'rgba(220, 38, 38, 0.16)');
+      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
+      ctx.fillStyle = fillGrad;
+      ctx.fill();
+
+      ctx.strokeStyle = '#EF4444';
+      ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    } else if (wEnv > 0.4) {
       const { z, tx, ty } = this.cam;
       ctx.strokeStyle = '#FFFFFF';
       ctx.shadowColor = 'rgba(255,255,255,0.8)';
@@ -2240,7 +2285,7 @@ export class EmberEngine {
       return;
     }
     let best: Prepared | null = null;
-    let bestD2 = mode === 'isochrone' ? 14 * 14 : mode === 'map' || mode === 'frp' ? Infinity : 20 * 20;
+    let bestD2 = mode === 'isochrone' ? 14 * 14 : mode === 'map' || mode === 'frp' || mode === 'weather' ? Infinity : 20 * 20;
     const { z, tx, ty } = this.cam;
 
     for (const p of this.fires) {
@@ -2254,7 +2299,7 @@ export class EmberEngine {
             best = p;
           }
         }
-      } else if (mode === 'map' || mode === 'frp') {
+      } else if (mode === 'map' || mode === 'frp' || mode === 'weather') {
         const dx = ptr.x - p.hitX;
         const dy = ptr.y - p.hitY;
         const d2 = dx * dx + dy * dy;

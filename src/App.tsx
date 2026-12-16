@@ -601,7 +601,7 @@ export default function App() {
                   : mode === 'envelope'
                     ? 'How fast each fire grew from 0% to 100% — steep curves exploded on Day 1, gradual curves burned for weeks.'
                     : mode === 'weather'
-                      ? 'Wind compass: distance outward shows peak wind speed, angle shows push direction, curve shows wind shift.'
+                      ? 'Wind tunnel: each real fire silhouette pushed right by its peak wind speed, rising by air dryness.'
                       : 'Global geographic atlas with pinpoint ember markers on Natural Earth coastlines.'}
             </p>
           </Section>
