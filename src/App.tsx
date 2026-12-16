@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { EmberEngine, FRP_COLORS, SEVERITY_COLORS, WEATHER_COLORS } from './engine';
+import { EmberEngine, FRP_COLORS } from './engine';
 import {
   BIOME_LABELS,
   REGIME_LABELS,
@@ -7,7 +7,6 @@ import {
   SEVERITY_TIERS,
   isWildfire,
   type AlignMode,
-  type ColorMetric,
   type DriverRegime,
   type FilterState,
   type LayoutMode,
@@ -98,11 +97,12 @@ const ALIGN_OPTIONS = [
   { value: 'geo', label: 'True bearing' },
 ] as const satisfies ReadonlyArray<{ value: AlignMode; label: string }>;
 
-const COLOR_OPTIONS = [
-  { value: 'frp', label: 'Heat' },
-  { value: 'severity', label: 'Damage' },
-  { value: 'weather', label: 'Weather' },
-] as const satisfies ReadonlyArray<{ value: ColorMetric; label: string }>;
+const LEGEND = [
+  { color: FRP_COLORS.low, label: 'Low' },
+  { color: FRP_COLORS.mod, label: 'High' },
+  { color: FRP_COLORS.high, label: 'Intense' },
+  { color: FRP_COLORS.extreme, label: 'Firestorm' },
+] as const;
 
 const LAYOUT_OPTIONS = [
   { value: 'unified', label: 'Unified' },
@@ -202,7 +202,6 @@ export default function App() {
   const [splitBy, setSplitBy] = useState<SplitKey>('regime');
   const [scale, setScale] = useState<ScaleMode>('equal');
   const [align, setAlign] = useState<AlignMode>('wind');
-  const [colorBy, setColorBy] = useState<ColorMetric>('frp');
   const [region, setRegion] = useState<RegionFilter>('all');
   const [regime, setRegime] = useState<DriverRegime | 'all'>('all');
   const [yearMin, setYearMin] = useState(MIN_YEAR);
@@ -270,7 +269,7 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setData(data);
-    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay: true, showVenation: true });
+    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
     // First load: start the smooth chronological timelapse straight away (like Vortex)
     if (data.length > 0 && !autoPlayedRef.current) {
       autoPlayedRef.current = true;
@@ -282,8 +281,8 @@ export default function App() {
   }, [data]);
 
   useEffect(() => {
-    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy, filters, progress, showWeatherOverlay: true, showVenation: true });
-  }, [mode, layout, splitBy, scale, align, colorBy, filters, progress]);
+    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
+  }, [mode, layout, splitBy, scale, align, filters, progress]);
 
   useEffect(() => {
     engineRef.current?.setIntensity(intensity);
@@ -348,31 +347,6 @@ export default function App() {
       return prev.length > 1 ? prev.filter((t) => t !== tier) : prev;
     });
   };
-
-  const legend = useMemo(() => {
-    if (colorBy === 'severity') {
-      return [
-        { color: SEVERITY_COLORS.low, label: 'Light' },
-        { color: SEVERITY_COLORS.mod, label: 'Moderate' },
-        { color: SEVERITY_COLORS.high, label: 'Severe' },
-        { color: SEVERITY_COLORS.extreme, label: 'Scorched' },
-      ];
-    }
-    if (colorBy === 'weather') {
-      return [
-        { color: WEATHER_COLORS.low, label: 'Breeze' },
-        { color: WEATHER_COLORS.mod, label: 'Gusty' },
-        { color: WEATHER_COLORS.high, label: 'Gale' },
-        { color: WEATHER_COLORS.extreme, label: 'Extreme' },
-      ];
-    }
-    return [
-      { color: FRP_COLORS.low, label: 'Low' },
-      { color: FRP_COLORS.mod, label: 'High' },
-      { color: FRP_COLORS.high, label: 'Intense' },
-      { color: FRP_COLORS.extreme, label: 'Firestorm' },
-    ];
-  }, [colorBy]);
 
   return (
     <main
@@ -585,10 +559,6 @@ export default function App() {
             </p>
           </Section>
 
-          <Section title="Color By">
-            <Segmented label="Color by" value={colorBy} options={COLOR_OPTIONS} onChange={setColorBy} />
-          </Section>
-
           <Section title="Isochrone Progression">
             <div className="flex items-center gap-2 font-mono text-[10px] text-slate-500">
               <span>T0</span>
@@ -744,7 +714,7 @@ export default function App() {
 
           <footer className="space-y-2.5 border-t border-white/10 pt-4">
             <div className="flex items-center justify-between gap-2">
-              {legend.map((l) => (
+              {LEGEND.map((l) => (
                 <div key={l.label} className="flex items-center gap-1 whitespace-nowrap text-[9.5px] text-slate-400">
                   <span
                     className="h-[3px] w-2.5 rounded-full"
