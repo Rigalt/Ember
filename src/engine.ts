@@ -17,7 +17,7 @@ const MODES: readonly ViewMode[] = ['isochrone', 'frp', 'envelope', 'weather', '
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 24;
 const MAX_PANELS = 6;
-const N_ANGLES = 36;
+const N_ANGLES = 24;
 const D_THETA = (Math.PI * 2) / N_ANGLES;
 const COS_A = Float32Array.from({ length: N_ANGLES }, (_, i) => Math.sin(i * D_THETA));
 const SIN_A = Float32Array.from({ length: N_ANGLES }, (_, i) => -Math.cos(i * D_THETA));
@@ -1360,8 +1360,9 @@ export class EmberEngine {
       this.traceSmoothClosed(p.polyX, p.polyY);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      // Ultra-light per-fire fill so 65 overlapping leaves stay airy with delicate crimson gradation
-      ctx.globalAlpha = Math.min(0.022, p.alpha * wIso * dimMul * (0.004 + 0.005 * this.intensity));
+      // Ultra-light density-aware fill so 147+ overlapping leaves stay airy with delicate crimson gradation
+      const fillDensity = clamp01(Math.pow(65 / Math.max(this.lastCount, 1), 0.55));
+      ctx.globalAlpha = Math.min(0.02, p.alpha * wIso * dimMul * (0.0035 + 0.0045 * this.intensity) * fillDensity);
       ctx.fill();
 
       // Thin crisp luminous outline (constant width & brightness while growing and once finished)

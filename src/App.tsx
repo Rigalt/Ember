@@ -28,8 +28,8 @@ type PaneMode = 'canvas' | 'both' | 'controls';
 type DataStatus = 'loading' | 'live' | 'error';
 
 const MIN_YEAR = 2002;
-const MAX_YEAR = 2025;
-const DEFAULT_INTENSITY = 0.78;
+const MAX_YEAR = 2026;
+const DEFAULT_INTENSITY = 0.72;
 
 const iconProps = {
   width: 20,

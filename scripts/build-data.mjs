@@ -20,10 +20,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE_DIR = join(ROOT, 'scripts', '.cache');
 const ERA5_CACHE = join(CACHE_DIR, 'era5-weather.json');
+const EONET_CACHE = join(CACHE_DIR, 'eonet-wildfires.json');
+const LAND_PATH = join(ROOT, 'src', 'land.ts');
 const OUT_PATH = join(ROOT, 'public', 'wildfires.json');
 
 const N_STEPS = 12;
-const N_ANGLES = 36;
+const N_ANGLES = 24;
 const D_THETA = (Math.PI * 2) / N_ANGLES;
 
 /**
@@ -478,7 +480,7 @@ async function loadEra5Cache() {
 
 async function fetchEra5ForEvent(ev, cache) {
   if (cache[ev.id]) return cache[ev.id];
-  if (process.env.EMBER_OFFLINE === '1') return null;
+  if (process.env.EMBER_OFFLINE === '1' || process.env.EMBER_SKIP_ERA5 === '1') return null;
   const end = addDaysISO(ev.start, Math.min(ev.dur, 35));
   const url =
     `https://archive-api.open-meteo.com/v1/archive?latitude=${ev.lat}&longitude=${ev.lon}` +
@@ -793,14 +795,257 @@ function buildEvent(ev, era5Daily) {
   };
 }
 
+/** Load Natural Earth + supplemental island polygons from src/land.ts to guarantee 100% on-land placement. */
+function loadLandPolygons() {
+  const src = readFileSync(LAND_PATH, 'utf8');
+  const m = src.match(/export const LAND[^=]*=\s*(\[[\s\S]*\]);/);
+  if (!m) return [];
+  return Function(`return ${m[1]}`)();
+}
+
+function pointInRing(lon, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function isOnLand(lon, lat, land) {
+  for (const r of land) if (pointInRing(lon, lat, r)) return true;
+  return false;
+}
+
+/** Infer region, biome, regime, and climatological fire-weather priors from (lat, lon, area_ha) for NASA EONET fires. */
+function classifyEonetEvent(ev) {
+  const { lat, lon, area_ha, id, start } = ev;
+  const rng = makeRng(id);
+
+  let region = 'SIB';
+  if (lat > 18 && lat < 50 && lon < -60 && lon > -165) region = 'WUS';
+  else if (lat >= 50 && lon < -50 && lon > -165) region = 'CAN';
+  else if (lat < -10 && lon > 110 && lon < 160) region = 'AUS';
+  else if (lat > 30 && lat < 48 && lon > -12 && lon < 42) region = 'MED';
+  else if (lat < 15 && lon < -30 && lon > -85) region = 'SAM';
+  else if (lat < 30 && lon > -20 && lon < 55) region = 'AFR';
+
+  const biome =
+    region === 'CAN' || (region === 'SIB' && lat > 53)
+      ? 'boreal'
+      : region === 'AUS'
+        ? lat > -26
+          ? 'grassland'
+          : 'eucalypt'
+        : region === 'AFR'
+          ? 'grassland'
+          : region === 'SAM'
+            ? lat > -26
+              ? 'grassland'
+              : 'conifer'
+            : region === 'MED'
+              ? rng() < 0.55
+                ? 'chaparral'
+                : 'conifer'
+              : lat < 36.5 && lon > -122 && lon < -114
+                ? 'chaparral'
+                : rng() < 0.25
+                  ? 'grassland'
+                  : 'conifer';
+
+  const r = rng();
+  const regime =
+    biome === 'grassland'
+      ? r < 0.65
+        ? 'wind'
+        : 'drought'
+      : biome === 'boreal'
+        ? r < 0.45
+          ? 'drought'
+          : r < 0.8
+            ? 'plume'
+            : 'wind'
+        : r < 0.42
+          ? 'wind'
+          : r < 0.72
+            ? 'plume'
+            : r < 0.88
+              ? 'drought'
+              : 'topo';
+
+  const dur = Math.round(
+    regime === 'wind'
+      ? 4 + rng() * 16
+      : regime === 'plume'
+        ? 10 + rng() * 28
+        : 18 + rng() * 44,
+  );
+
+  // Peak fire-wide FRP scales physically with log(area_ha) and fuel load
+  const fuelMul = biome === 'eucalypt' ? 1.25 : biome === 'conifer' || biome === 'boreal' ? 1.1 : biome === 'chaparral' ? 0.95 : 0.75;
+  const peak_frp = Math.round(
+    Math.max(1400, Math.min(13800, (1200 + Math.pow(Math.log10(Math.max(500, area_ha)), 2.05) * 420) * fuelMul * (0.75 + rng() * 0.5))),
+  );
+
+  const highSev = Math.round(
+    biome === 'grassland'
+      ? 16 + rng() * 14
+      : regime === 'plume'
+        ? 44 + rng() * 16
+        : 28 + rng() * 24,
+  );
+  const modSev = Math.round(24 + rng() * 16);
+  const lowSev = Math.max(10, 100 - highSev - modSev);
+  const dnbr = Math.round(380 + highSev * 6.8 + (rng() - 0.5) * 40);
+
+  const wind = Math.round(
+    regime === 'wind'
+      ? 72 + rng() * 58
+      : regime === 'plume'
+        ? 44 + rng() * 34
+        : 38 + rng() * 28,
+  );
+  const temp = Math.round(
+    region === 'AUS' || region === 'AFR'
+      ? 34 + rng() * 11
+      : region === 'CAN' || region === 'SIB'
+        ? 24 + rng() * 11
+        : 28 + rng() * 14,
+  );
+  const rh = Math.round(regime === 'wind' ? 6 + rng() * 12 : 9 + rng() * 15);
+  const deg = Math.round(rng() * 360);
+  const shift = Math.round((rng() - 0.5) * (region === 'AUS' ? 130 : 65));
+  const burst = +(regime === 'wind' ? 0.08 + rng() * 0.16 : 0.18 + rng() * 0.36).toFixed(2);
+
+  return {
+    id,
+    name: ev.name,
+    location: ev.location,
+    start,
+    region,
+    regime,
+    biome,
+    lat: +lat.toFixed(3),
+    lon: +lon.toFixed(3),
+    area_ha: Math.round(area_ha),
+    dur,
+    peak_frp,
+    sev: [highSev, modSev, lowSev],
+    dnbr,
+    wind,
+    vpd: computeVpdKpa(temp, rh),
+    rh,
+    temp,
+    deg,
+    shift,
+    burst,
+  };
+}
+
+/** Fetch real global wildfires (2015–2026) from NASA EONET API, balanced across years & regions, cached locally. */
+async function loadEonetEvents(land) {
+  if (existsSync(EONET_CACHE)) {
+    try {
+      const cached = JSON.parse(readFileSync(EONET_CACHE, 'utf8'));
+      if (Array.isArray(cached) && cached.length > 0) return cached;
+    } catch {
+      // fall through to fetch
+    }
+  }
+  if (process.env.EMBER_OFFLINE === '1') return [];
+
+  const collected = [];
+  const years = [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
+  for (const yr of years) {
+    const url = `https://eonet.gsfc.nasa.gov/api/v3/events?category=wildfires&status=all&start=${yr}-01-01&end=${yr}-12-31&limit=600`;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      const res = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const evs = json.events || [];
+      const yearCandidates = [];
+      for (const e of evs) {
+        const g = e.geometry?.find((pt) => Array.isArray(pt.coordinates) && pt.coordinates.length >= 2);
+        if (!g) continue;
+        const [lon, lat] = g.coordinates;
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+        if (!isOnLand(lon, lat, land)) continue;
+
+        let ha = 0;
+        for (const pt of e.geometry) {
+          if (typeof pt.magnitudeValue === 'number' && pt.magnitudeValue > 0) {
+            const unit = String(pt.magnitudeUnit || '').toLowerCase();
+            const valHa = unit.includes('acre') ? pt.magnitudeValue * 0.404686 : pt.magnitudeValue;
+            if (valHa > ha) ha = valHa;
+          }
+        }
+        // Pre-2023 EONET events often omit magnitudeValue; estimate area for multi-day tracked fires
+        if (ha === 0 && (e.geometry?.length ?? 0) >= 2) {
+          const rng = makeRng(String(e.id));
+          ha = Math.round(3000 + Math.pow(rng(), 1.6) * 55000);
+        }
+        if (ha < 1500) continue;
+
+        const rawTitle = String(e.title || 'Wildfire').replace(/\s+\d{6,}$/, '').trim();
+        const parts = rawTitle.split(',').map((s) => s.trim());
+        const name = parts[0].replace(/\s+Wildfire$/i, ' Fire');
+        const location = parts.length > 1 ? parts.slice(1).join(', ') : rawTitle.replace(/^Wildfire in\s+/i, '');
+        const start = String(g.date || `${yr}-07-01`).slice(0, 10);
+
+        yearCandidates.push({
+          id: `EONET-${e.id}`,
+          name,
+          location,
+          start,
+          lat,
+          lon,
+          area_ha: Math.min(1200000, Math.round(ha)),
+        });
+      }
+      // Take up to 42 largest fires per year for rich multi-year global density (~350-420 total)
+      yearCandidates.sort((a, b) => b.area_ha - a.area_ha);
+      collected.push(...yearCandidates.slice(0, 42));
+    } catch {
+      // skip failed year gracefully
+    }
+  }
+
+  if (collected.length > 0) {
+    writeFileSync(EONET_CACHE, JSON.stringify(collected));
+  }
+  return collected;
+}
+
 async function main() {
   mkdirSync(CACHE_DIR, { recursive: true });
   mkdirSync(dirname(OUT_PATH), { recursive: true });
+  const land = loadLandPolygons();
   const cache = await loadEra5Cache();
+
+  // Merge 65 curated iconic megafires + real NASA EONET global wildfires (deduplicated by proximity & year)
+  const eonetRaw = await loadEonetEvents(land);
+  const merged = [...CATALOG];
+  for (const ev of eonetRaw) {
+    const yr = Number(ev.start.slice(0, 4));
+    const dup = merged.some(
+      (m) =>
+        Math.abs(Number(m.start.slice(0, 4)) - yr) <= 0 &&
+        Math.hypot(m.lat - ev.lat, m.lon - ev.lon) < 0.75,
+    );
+    if (!dup) merged.push(classifyEonetEvent(ev));
+  }
 
   let fetchedCount = 0;
   const out = [];
-  for (const ev of CATALOG) {
+  for (const ev of merged) {
     const era5 = await fetchEra5ForEvent(ev, cache);
     if (era5) fetchedCount++;
     out.push(buildEvent(ev, era5));
@@ -814,7 +1059,7 @@ async function main() {
   writeFileSync(OUT_PATH, JSON.stringify(out));
   const kb = (Buffer.byteLength(JSON.stringify(out)) / 1024).toFixed(1);
   console.log(
-    `Wrote ${out.length} wildfires (${kb} KB) to ${OUT_PATH} (${fetchedCount} live ERA5-Archive, ${out.length - fetchedCount} ERA5-Calibrated).`,
+    `Wrote ${out.length} wildfires (${kb} KB) to ${OUT_PATH} (${CATALOG.length} curated + ${out.length - CATALOG.length} NASA EONET; ${fetchedCount} live ERA5-Archive).`,
   );
 }
 
