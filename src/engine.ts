@@ -38,10 +38,10 @@ interface Camera {
 }
 
 export const FRP_COLORS = {
-  low: '#7C2D12',
-  mod: '#DC2626',
-  high: '#F97316',
-  extreme: '#FEF08A',
+  low: '#7F1D1D',
+  mod: '#B91C1C',
+  high: '#EF4444',
+  extreme: '#F97316',
 } as const;
 
 export const SEVERITY_COLORS = {
@@ -82,14 +82,14 @@ function buildLut(stops: readonly ColorStop[], maxVal: number): string[] {
   return out;
 }
 
-// Thermal infrared / radiative power palette (MW)
+// Deep blazing fire-red radiative power palette (MW)
 const FRP_LUT = buildLut(
   [
-    [0, 0x58, 0x1c, 0x87],
-    [1200, 0xb9, 0x1c, 0x1c],
-    [3800, 0xf9, 0x73, 0x16],
-    [7800, 0xfb, 0xbf, 0x24],
-    [13500, 0xfe, 0xf9, 0xc3],
+    [0, 0x6b, 0x14, 0x14],
+    [1800, 0x99, 0x1b, 0x1b],
+    [4500, 0xdc, 0x26, 0x26],
+    [8500, 0xef, 0x44, 0x44],
+    [13800, 0xf9, 0x73, 0x16],
   ],
   14500,
 );
@@ -1258,7 +1258,7 @@ export class EmberEngine {
       const [x1, y1] = this.toScreenKm(p, p.midX[s], p.midY[s], g, wsReal, wsEq, wsWind);
       const taper = 1 - (s - 1) / Math.max(1, p.nSteps); // 1.0 at petiole -> ~0.1 at apex
       const st = p.w.steps[Math.min(p.nSteps - 1, s - 1)];
-      ctx.strokeStyle = focused ? '#FDBA74' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
+      ctx.strokeStyle = focused ? '#FCA5A5' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.5 + 0.75 * taper : 0.4 + 0.65 * taper;
       ctx.globalAlpha = focused ? Math.min(0.82, alpha * (0.4 + 0.42 * taper)) : Math.min(0.55, alpha * (0.24 + 0.3 * taper));
       ctx.beginPath();
@@ -1274,7 +1274,7 @@ export class EmberEngine {
       const [cx, cy] = this.toScreenKm(p, v.cx, v.cy, g, wsReal, wsEq, wsWind);
       const [x1, y1] = this.toScreenKm(p, v.x1, v.y1, g, wsReal, wsEq, wsWind);
       const st = p.w.steps[v.step];
-      ctx.strokeStyle = focused ? '#F97316' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
+      ctx.strokeStyle = focused ? '#EF4444' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.6 : 0.45;
       ctx.globalAlpha = focused ? Math.min(0.55, alpha * 0.48) : Math.min(0.38, alpha * 0.2);
       ctx.beginPath();
@@ -1326,8 +1326,8 @@ export class EmberEngine {
       this.traceSmoothClosed(p.polyX, p.polyY);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      // Whisper-subtle per-fire fill so 65 overlapping leaves stay airy with rich tonal gradation
-      ctx.globalAlpha = Math.min(0.045, p.alpha * wIso * dimMul * (0.008 + 0.01 * this.intensity));
+      // Ultra-light per-fire fill so 65 overlapping leaves stay airy with delicate crimson gradation
+      ctx.globalAlpha = Math.min(0.022, p.alpha * wIso * dimMul * (0.004 + 0.005 * this.intensity));
       ctx.fill();
 
       // Thin crisp luminous outline (matching Flare)
@@ -1512,7 +1512,7 @@ export class EmberEngine {
       this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.15, baseA * (0.06 + 0.05 * this.intensity));
+      ctx.globalAlpha = Math.min(0.09, baseA * (0.035 + 0.03 * this.intensity));
       ctx.fill();
 
       ctx.strokeStyle = col;
@@ -2030,25 +2030,25 @@ export class EmberEngine {
           crestA = a;
         }
       }
-      // Living fire radial body fill: molten gold core -> flame orange -> ember crimson -> scarlet rim
+      // Deep crimson-fire radial body fill (lighter, redder ember wash)
       this.traceSmoothClosed(tmpX, tmpY);
       const fillGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, maxScreenR);
-      fillGrad.addColorStop(0, 'rgba(255, 237, 160, 0.34)');
-      fillGrad.addColorStop(0.32, 'rgba(251, 146, 60, 0.24)');
-      fillGrad.addColorStop(0.7, 'rgba(220, 38, 38, 0.16)');
-      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.06)');
+      fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
+      fillGrad.addColorStop(0.32, 'rgba(220, 38, 38, 0.16)');
+      fillGrad.addColorStop(0.72, 'rgba(185, 28, 28, 0.10)');
+      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.03)');
       ctx.fillStyle = fillGrad;
       ctx.fill();
 
-      // Delicate internal ember striations + glowing active fireline margin
+      // Delicate crimson striations + blazing scarlet fireline margin
       for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
         const isOuter = sIdx === maxIdx;
         this.projectRing(p, sIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
         const frac = sIdx / Math.max(1, maxIdx);
-        ctx.strokeStyle = isOuter ? '#FB923C' : frac > 0.6 ? '#EA580C' : '#F59E0B';
+        ctx.strokeStyle = isOuter ? '#EF4444' : frac > 0.55 ? '#DC2626' : '#B91C1C';
         ctx.lineWidth = isOuter ? 1.2 : 0.55;
-        ctx.shadowColor = isOuter ? 'rgba(249, 115, 22, 0.8)' : 'transparent';
+        ctx.shadowColor = isOuter ? 'rgba(220, 38, 38, 0.85)' : 'transparent';
         ctx.shadowBlur = isOuter ? 8 : 0;
         ctx.globalAlpha = isOuter ? 0.95 : 0.12 + 0.26 * frac;
         ctx.stroke();
@@ -2137,12 +2137,12 @@ export class EmberEngine {
       const areaNorm = clamp01((Math.log10(Math.max(500, p.w.area_ha)) - 2.7) / 3.4);
       const scalePx = (7 + areaNorm * 17) * Math.sqrt(z);
 
-      // Highlighted fiery interior-filled silhouette (matching Spread)
+      // Highlighted crimson-fire interior-filled silhouette (matching Spread)
       this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx * 1.12);
-      ctx.fillStyle = 'rgba(234, 88, 12, 0.34)';
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
       ctx.fill();
-      ctx.strokeStyle = '#FB923C';
-      ctx.shadowColor = 'rgba(249, 115, 22, 0.85)';
+      ctx.strokeStyle = '#EF4444';
+      ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
       ctx.shadowBlur = 10;
       ctx.lineWidth = 1.4;
       ctx.stroke();
