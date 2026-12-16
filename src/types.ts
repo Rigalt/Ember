@@ -103,7 +103,7 @@ export interface Wildfire {
 export type ViewMode = 'isochrone' | 'frp' | 'envelope' | 'weather' | 'map';
 export type LayoutMode = 'unified' | 'split';
 export type SplitKey = 'region' | 'regime' | 'biome' | 'severity' | 'era' | 'weather';
-export type ScaleMode = 'equal' | 'real';
+export type ScaleMode = 'equal' | 'distance' | 'real';
 export type AlignMode = 'wind' | 'geo';
 export type ColorMetric = 'frp' | 'severity' | 'weather';
 export type RegionFilter = 'all' | 'WUS' | 'CAN' | 'AUS' | 'MED' | 'OTHER';

@@ -89,6 +89,7 @@ const VIEW_OPTIONS = [
 
 const SCALE_OPTIONS = [
   { value: 'equal', label: 'Equal area' },
+  { value: 'distance', label: 'Equal distance' },
   { value: 'real', label: 'Real km' },
 ] as const satisfies ReadonlyArray<{ value: ScaleMode; label: string }>;
 
@@ -567,7 +568,13 @@ export default function App() {
             </div>
             <p className="text-[10px] leading-snug text-slate-500">
               {mode === 'isochrone'
-                ? `${align === 'wind' ? 'Prevailing wind fixed upward (head-fire up)' : 'True geographic compass bearings (N/E/S/W)'} · ${scale === 'real' ? 'true kilometres from ignition.' : 'equal-area normalized footprints.'}`
+                ? `${align === 'wind' ? 'Prevailing wind fixed upward (head-fire up)' : 'True geographic compass bearings (N/E/S/W)'} · ${
+                    scale === 'real'
+                      ? 'true kilometres from ignition.'
+                      : scale === 'distance'
+                        ? 'fixed start-to-end reach along the spread direction.'
+                        : 'equal-area normalized footprints.'
+                  }`
                 : mode === 'frp'
                   ? 'Real fire silhouettes arranged by land burned (left→right) and peak heat power (bottom→top).'
                   : mode === 'envelope'

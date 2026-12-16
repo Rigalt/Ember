@@ -172,6 +172,8 @@ interface Prepared {
   pgrp: number;
   /** Equal-area normalization factor so final radius matches canonical radius 1.0 */
   eqScale: number;
+  /** Equal-distance normalization factor: 1 / (start-to-end reach along prevailing spread direction in km) */
+  distScale: number;
   /** Maximum radius in km of the final isochrone */
   maxR: number;
   /** Rotation angle (rad) to align prevailing spread bearing due North (up) */
@@ -206,7 +208,8 @@ interface Geo {
   vw: number;
   vh: number;
   kKm: number; // px per km (Real mode)
-  rEq: number; // canonical radius px (Equal-area / Wind-aligned mode)
+  rEq: number; // canonical radius px (Equal-area mode)
+  rDist: number; // fixed start-to-end reach px (Equal-distance mode)
   mk: number; // px per degree (Map)
   // Plot box inside panel for FRP / Envelope / Weather views
   px0: number;
@@ -228,8 +231,8 @@ export class EmberEngine {
   private fires: Prepared[] = [];
   private view: ViewState | null = null;
   private modeTween = new Tween([1, 0, 0, 0, 0], TRANSITION_MS);
-  /** 0 = equal area, 1 = real km */
-  private scaleTween = new Tween([0], TRANSITION_MS);
+  /** [real, equal, distance] weights */
+  private scaleTween = new Tween([0, 1, 0], TRANSITION_MS);
   /** 1 = wind-aligned (head-fire up, default), 0 = true geographic bearing */
   private alignTween = new Tween([1], TRANSITION_MS);
   private splitTween = new Tween([0], TRANSITION_MS);
@@ -299,7 +302,7 @@ export class EmberEngine {
   }
 
   private blankGeo(): Geo {
-    return { cx: 0, cy: 0, vw: 1, vh: 1, kKm: 4, rEq: 100, mk: 1, px0: 0, px1: 1, py0: 0, py1: 1 };
+    return { cx: 0, cy: 0, vw: 1, vh: 1, kKm: 4, rEq: 100, rDist: 140, mk: 1, px0: 0, px1: 1, py0: 0, py1: 1 };
   }
 
   // ---------- camera ----------
@@ -406,7 +409,10 @@ export class EmberEngine {
       this.modeTween.retarget(MODES.map((m) => (m === next.mode ? 1 : 0)), now);
     }
     if (!prev || prev.scale !== next.scale) {
-      this.scaleTween.retarget([next.scale === 'real' ? 1 : 0], now);
+      this.scaleTween.retarget(
+        [next.scale === 'real' ? 1 : 0, next.scale === 'equal' ? 1 : 0, next.scale === 'distance' ? 1 : 0],
+        now,
+      );
     }
     if (!prev || prev.align !== next.align) {
       this.alignTween.retarget([next.align === 'wind' ? 1 : 0], now);
@@ -522,6 +528,14 @@ export class EmberEngine {
     const eqRadiusKm = Math.sqrt(Math.max(1, w.area_ha / 100) / Math.PI);
     const eqScale = 1 / Math.max(0.4, eqRadiusKm);
 
+    // Exact start-to-end reach (km) from ignition (0,0) along prevailing spread direction
+    const sectorF = (((w.prevailing_deg / 360) % 1) + 1) % 1;
+    const a0 = Math.floor(sectorF * N_ANGLES) % N_ANGLES;
+    const a1 = (a0 + 1) % N_ANGLES;
+    const aFrac = sectorF * N_ANGLES - Math.floor(sectorF * N_ANGLES);
+    const headReachKm = lerp(lastR[a0], lastR[a1], aFrac);
+    const distScale = 1 / Math.max(0.5, headReachKm);
+
     let peakStepIdx = 0;
     let bestFrp = -1;
     for (let i = 0; i < nSteps; i++) {
@@ -632,6 +646,7 @@ export class EmberEngine {
       grp: 0,
       pgrp: 0,
       eqScale,
+      distScale,
       maxR,
       windRot: -(w.prevailing_deg * Math.PI) / 180,
       peakStepIdx,
@@ -838,9 +853,9 @@ export class EmberEngine {
     }
   }
 
-  private computeGeos(now: number): { w: number[]; s: number; wsReal: number; wAlign: number } {
+  private computeGeos(now: number): { w: number[]; s: number; ws: number[]; wAlign: number } {
     const w = this.modeTween.value(now);
-    const wsReal = this.scaleTween.value(now)[0];
+    const ws = this.scaleTween.value(now);
     const wAlign = this.alignTween.value(now)[0];
     const s = this.splitTween.value(now)[0];
     const { right, top, bottom } = this.insets;
@@ -853,7 +868,7 @@ export class EmberEngine {
       this.prevSnap.grid = this.fillLayout(this.prevSnap.n, s, this.prevSnap.geos);
       if (this.swapTween.value(now)[0] >= 0.999) this.swapActive = false;
     }
-    return { w, s, wsReal, wAlign };
+    return { w, s, ws, wAlign };
   }
 
   private fillLayout(n: number, s: number, geos: Geo[]): { cols: number; rows: number } {
@@ -877,6 +892,7 @@ export class EmberEngine {
     const m = Math.min(vw, vh);
     const kKm = (0.37 * m) / this.reach90;
     const rEq = 0.23 * m;
+    const rDist = 0.34 * m;
     const mk = Math.min((vw * 0.94) / 360, (vh * 0.88) / 150);
     const padX = Math.max(68, Math.min(86, vw * 0.12));
     const padY = Math.max(36, Math.min(58, vh * 0.11));
@@ -891,6 +907,7 @@ export class EmberEngine {
       g.vh = vh;
       g.kKm = kKm;
       g.rEq = rEq;
+      g.rDist = rDist;
       g.mk = mk;
       g.px0 = g.cx - vw / 2 + padX;
       g.px1 = g.cx + vw / 2 - padX * 0.65;
@@ -907,6 +924,7 @@ export class EmberEngine {
     out.vh = lerp(a.vh, b.vh, e);
     out.kKm = lerp(a.kKm, b.kKm, e);
     out.rEq = lerp(a.rEq, b.rEq, e);
+    out.rDist = lerp(a.rDist, b.rDist, e);
     out.mk = lerp(a.mk, b.mk, e);
     out.px0 = lerp(a.px0, b.px0, e);
     out.px1 = lerp(a.px1, b.px1, e);
@@ -919,9 +937,9 @@ export class EmberEngine {
 
   private draw(now: number): void {
     const { ctx, W, H, dpr } = this;
-    const { w, s, wsReal, wAlign } = this.computeGeos(now);
+    const { w, s, ws, wAlign } = this.computeGeos(now);
     const [wIso, wFrp, wEnv, wWx, wMap] = w;
-    const wsEq = 1 - wsReal;
+    const [wsReal, wsEq, wsDist] = ws;
     const wsWind = wAlign;
     const swapE = this.swapActive ? this.swapTween.value(now)[0] : 1;
     const ax = swapE;
@@ -953,7 +971,7 @@ export class EmberEngine {
 
     // Guides / axes per view
     if (wMap * ax > 0.01) this.drawLand(wMap * ax, s);
-    if (wIso * ax > 0.01) this.drawIsochroneGuides(wIso * ax, wsReal, wsWind, s, showWx);
+    if (wIso * ax > 0.01) this.drawIsochroneGuides(wIso * ax, wsReal, wsDist, wsWind, s, showWx);
     if (wFrp * ax > 0.01) this.drawFrpAxes(wFrp * ax, s);
     if (wEnv * ax > 0.01) this.drawEnvelopeAxes(wEnv * ax, wsReal, s);
     if (wWx * ax > 0.01) this.drawWeatherAxes(wWx * ax, s);
@@ -998,7 +1016,7 @@ export class EmberEngine {
         clipTo(h);
       }
       if (wIso > 0.01)
-        this.drawIsochroneLayer(h, wIso, wsReal, wsEq, wsWind, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
+        this.drawIsochroneLayer(h, wIso, wsReal, wsEq, wsDist, wsWind, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
       if (wFrp > 0.01) this.drawFrpLayer(h, wFrp, swapE, colorBy, progress, dimMul, baseScale, focusFire);
       if (wEnv > 0.01) this.drawEnvelopeLayer(h, wEnv, wsReal, swapE, colorBy, progress, dimMul, baseScale, showWx, focusFire);
       if (wWx > 0.01) this.drawWeatherLayer(h, wWx, swapE, colorBy, progress, dimMul, baseScale, focusFire);
@@ -1012,7 +1030,7 @@ export class EmberEngine {
         ctx.save();
         clipTo(focusFire.grp);
       }
-      this.drawFocusedFire(focusFire, w, wsReal, wsEq, wsWind, swapE, colorBy, progress, showWx, showVenation);
+      this.drawFocusedFire(focusFire, w, wsReal, wsEq, wsDist, wsWind, swapE, colorBy, progress, showWx, showVenation);
       if (clipSplit) ctx.restore();
     }
 
@@ -1042,7 +1060,7 @@ export class EmberEngine {
 
   // ---------- View 1: Isochrone Expansion (Origin-Pinned) ----------
 
-  private drawIsochroneGuides(alpha: number, wsReal: number, wsWind: number, s: number, showWx: boolean): void {
+  private drawIsochroneGuides(alpha: number, wsReal: number, wsDist: number, wsWind: number, s: number, showWx: boolean): void {
     const { ctx } = this;
     const { z, tx, ty } = this.cam;
     ctx.save();
@@ -1086,15 +1104,34 @@ export class EmberEngine {
         }
       }
 
-      // Equal-area reference ring (when not in Real km mode)
-      if (1 - wsReal > 0.02) {
+      // Equal-area reference ring
+      if (1 - wsReal - wsDist > 0.02) {
         const r = g.rEq * z;
         ctx.setLineDash([2, 8]);
-        ctx.globalAlpha = a * (1 - wsReal) * 0.18;
+        ctx.globalAlpha = a * Math.max(0, 1 - wsReal - wsDist) * 0.18;
         ctx.strokeStyle = '#FDBA74';
         ctx.beginPath();
         ctx.arc(ox, oy, r, 0, Math.PI * 2);
         ctx.stroke();
+      }
+
+      // Fixed-distance reference ring + downwind end-point anchor (in Equal distance mode)
+      if (wsDist > 0.02) {
+        const r = g.rDist * z;
+        ctx.setLineDash([2, 8]);
+        ctx.globalAlpha = a * wsDist * 0.24;
+        ctx.strokeStyle = '#FCA5A5';
+        ctx.beginPath();
+        ctx.arc(ox, oy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (wsWind > 0.5) {
+          ctx.globalAlpha = a * wsDist * 0.85;
+          ctx.fillStyle = '#FEF3C7';
+          ctx.beginPath();
+          ctx.arc(ox, oy - r, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       // Cardinal or Wind-aligned axis labels
@@ -1182,6 +1219,7 @@ export class EmberEngine {
     g: Geo,
     wsReal: number,
     wsEq: number,
+    wsDist: number,
     wsWind: number,
     outX: Float32Array,
     outY: Float32Array,
@@ -1189,7 +1227,7 @@ export class EmberEngine {
     const { z, tx, ty } = this.cam;
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
-    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale);
+    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale);
     const rot = wsWind * p.windRot;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
@@ -1218,6 +1256,7 @@ export class EmberEngine {
     g: Geo,
     wsReal: number,
     wsEq: number,
+    wsDist: number,
     wsWind: number,
     outX: Float32Array,
     outY: Float32Array,
@@ -1225,7 +1264,7 @@ export class EmberEngine {
     const { z, tx, ty } = this.cam;
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
-    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale);
+    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale);
     const rot = wsWind * p.windRot;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
@@ -1249,12 +1288,13 @@ export class EmberEngine {
     g: Geo,
     wsReal: number,
     wsEq: number,
+    wsDist: number,
     wsWind: number,
   ): [number, number] {
     const { z, tx, ty } = this.cam;
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
-    const pxPerKm = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale)) * z;
+    const pxPerKm = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale)) * z;
     const rot = wsWind * p.windRot;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
@@ -1270,6 +1310,7 @@ export class EmberEngine {
     g: Geo,
     wsReal: number,
     wsEq: number,
+    wsDist: number,
     wsWind: number,
     colorBy: ColorMetric,
     alpha: number,
@@ -1284,8 +1325,8 @@ export class EmberEngine {
     // 1. Primary spine: petiole (0,0) -> tapered midrib segments up to maxIdx + 1
     const lastNode = Math.min(p.nSteps, maxIdx + 1);
     for (let s = 1; s <= lastNode; s++) {
-      const [x0, y0] = this.toScreenKm(p, p.midX[s - 1], p.midY[s - 1], g, wsReal, wsEq, wsWind);
-      const [x1, y1] = this.toScreenKm(p, p.midX[s], p.midY[s], g, wsReal, wsEq, wsWind);
+      const [x0, y0] = this.toScreenKm(p, p.midX[s - 1], p.midY[s - 1], g, wsReal, wsEq, wsDist, wsWind);
+      const [x1, y1] = this.toScreenKm(p, p.midX[s], p.midY[s], g, wsReal, wsEq, wsDist, wsWind);
       const taper = 1 - (s - 1) / Math.max(1, p.nSteps); // 1.0 at petiole -> ~0.1 at apex
       const st = p.w.steps[Math.min(p.nSteps - 1, s - 1)];
       ctx.strokeStyle = focused ? '#FCA5A5' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
@@ -1300,9 +1341,9 @@ export class EmberEngine {
     // 2. Secondary lateral veins branching gracefully off the midrib into flank lobes
     for (const v of p.veins) {
       if (v.step > maxIdx) continue;
-      const [x0, y0] = this.toScreenKm(p, v.x0, v.y0, g, wsReal, wsEq, wsWind);
-      const [cx, cy] = this.toScreenKm(p, v.cx, v.cy, g, wsReal, wsEq, wsWind);
-      const [x1, y1] = this.toScreenKm(p, v.x1, v.y1, g, wsReal, wsEq, wsWind);
+      const [x0, y0] = this.toScreenKm(p, v.x0, v.y0, g, wsReal, wsEq, wsDist, wsWind);
+      const [cx, cy] = this.toScreenKm(p, v.cx, v.cy, g, wsReal, wsEq, wsDist, wsWind);
+      const [x1, y1] = this.toScreenKm(p, v.x1, v.y1, g, wsReal, wsEq, wsDist, wsWind);
       const st = p.w.steps[v.step];
       ctx.strokeStyle = focused ? '#EF4444' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.6 : 0.45;
@@ -1320,6 +1361,7 @@ export class EmberEngine {
     wIso: number,
     wsReal: number,
     wsEq: number,
+    wsDist: number,
     wsWind: number,
     swapE: number,
     colorBy: ColorMetric,
@@ -1344,9 +1386,9 @@ export class EmberEngine {
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
       // Smoothly interpolate outer ring during timelapse / intro for silky 60fps expansion
       if (growing || this.intro < 1) {
-        this.projectRingSmooth(p, fracStep, g, wsReal, wsEq, wsWind, p.polyX, p.polyY);
+        this.projectRingSmooth(p, fracStep, g, wsReal, wsEq, wsDist, wsWind, p.polyX, p.polyY);
       } else {
-        this.projectRing(p, maxIdx, g, wsReal, wsEq, wsWind, p.polyX, p.polyY);
+        this.projectRing(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, p.polyX, p.polyY);
       }
       p.hitX = g.cx * this.cam.z + this.cam.tx;
       p.hitY = g.cy * this.cam.z + this.cam.ty;
@@ -1374,7 +1416,7 @@ export class EmberEngine {
       // Subtle mid-progression contour inside the leaf
       if (maxIdx >= 4) {
         const midIdx = Math.floor(maxIdx * 0.52);
-        this.projectRing(p, midIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
+        this.projectRing(p, midIdx, g, wsReal, wsEq, wsDist, wsWind, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
         ctx.lineWidth = 0.65;
         ctx.globalAlpha = Math.min(0.35, baseA * 0.18);
@@ -1382,7 +1424,7 @@ export class EmberEngine {
       }
 
       if (showVenation) {
-        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsWind, colorBy, baseA, false);
+        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, colorBy, baseA, false);
       }
     }
     ctx.restore();
@@ -2013,6 +2055,7 @@ export class EmberEngine {
     w: number[],
     wsReal: number,
     wsEq: number,
+    wsDist: number,
     wsWind: number,
     swapE: number,
     colorBy: ColorMetric,
@@ -2038,7 +2081,7 @@ export class EmberEngine {
       const oy = g.cy * z + ty;
 
       // Radial thermal gradient fill inside outermost isochrone
-      this.projectRing(p, maxIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
+      this.projectRing(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, tmpX, tmpY);
       let maxScreenR = 24;
       for (let a = 0; a < N_ANGLES; a++) {
         const d = Math.hypot(tmpX[a] - ox, tmpY[a] - oy);
@@ -2057,7 +2100,7 @@ export class EmberEngine {
       // Delicate crimson striations + blazing scarlet fireline margin
       for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
         const isOuter = sIdx === maxIdx;
-        this.projectRing(p, sIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
+        this.projectRing(p, sIdx, g, wsReal, wsEq, wsDist, wsWind, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
         const frac = sIdx / Math.max(1, maxIdx);
         ctx.strokeStyle = isOuter ? '#EF4444' : frac > 0.55 ? '#DC2626' : '#B91C1C';
@@ -2071,7 +2114,7 @@ export class EmberEngine {
 
       // Highlighted petiole, midrib & lateral leaf veins inside the focused spread
       if (showVenation) {
-        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsWind, colorBy, 1, true);
+        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, colorBy, 1, true);
       }
 
       // Clean ERA5 prevailing wind vector arrow (all numeric telemetry lives in the Hover Card)
