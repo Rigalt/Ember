@@ -1322,16 +1322,15 @@ export class EmberEngine {
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
       const baseA = p.alpha * wIso * dimMul * baseScale;
 
-      // Unified filled-leaf silhouette: rich translucent interior fill + crisp thin outline
+      // Unified filled-leaf silhouette: subtle luminous translucent fill + crisp thin outline
       this.traceSmoothClosed(p.polyX, p.polyY);
-      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      // Rich per-fire fill that stays vibrant when 65 leaves overlap without washing out to white
-      ctx.globalAlpha = Math.min(0.68, p.alpha * wIso * dimMul * (0.14 + 0.14 * this.intensity));
+      // Whisper-subtle per-fire fill so 65 overlapping leaves build rich glowing gradation
+      ctx.globalAlpha = Math.min(0.12, p.alpha * wIso * dimMul * (0.022 + 0.024 * this.intensity));
       ctx.fill();
 
       // Thin crisp luminous outline (matching Flare)
-      ctx.globalCompositeOperation = 'screen';
       ctx.strokeStyle = col;
       ctx.lineWidth = growing ? 1.65 : 1.05;
       ctx.globalAlpha = Math.min(0.92, baseA * (growing ? 0.92 : 0.62));
@@ -1509,14 +1508,13 @@ export class EmberEngine {
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
       const baseA = p.alpha * wFrp * dimMul;
 
-      // Exact same unified style as Spread: high-opacity interior fill + crisp thin luminous outline
+      // Exact same unified style as Spread: subtle translucent luminous fill + crisp thin outline
       this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
-      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.76, baseA * (0.48 + 0.18 * this.intensity));
+      ctx.globalAlpha = Math.min(0.28, baseA * (0.11 + 0.09 * this.intensity));
       ctx.fill();
 
-      ctx.globalCompositeOperation = 'screen';
       ctx.strokeStyle = col;
       ctx.lineWidth = 1.05;
       ctx.globalAlpha = Math.min(0.95, baseA * Math.max(0.75, baseScale));
