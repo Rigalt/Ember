@@ -2093,35 +2093,39 @@ export class EmberEngine {
       ctx.textBaseline = 'middle';
       ctx.fillText(`T+${Math.round(stOut.hour / 24)}d · ${stOut.area_ha.toLocaleString()} ha`, lx, ly);
 
-      // ERA5 wind vector arrow radiating from pinned ignition origin
+      // ERA5 prevailing wind vector arrow radiating from pinned ignition origin
       if (showWx) {
         const rot = wsWind * p.windRot;
         const stCur = p.w.steps[maxIdx];
-        const ang = (stCur.spread_deg * Math.PI) / 180 + rot;
+        // Use prevailing wind bearing so in Wind-aligned mode the wind arrow points straight UP (0°) for every fire
+        const ang = (p.w.prevailing_deg * Math.PI) / 180 + rot;
         const vecLen = Math.min(g.vw, g.vh) * 0.24 * z;
         const vx = ox + Math.sin(ang) * vecLen;
         const vy = oy - Math.cos(ang) * vecLen;
         ctx.strokeStyle = '#38BDF8';
         ctx.fillStyle = '#38BDF8';
-        ctx.lineWidth = 1.6;
-        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = 0.88;
         ctx.beginPath();
         ctx.moveTo(ox, oy);
         ctx.lineTo(vx, vy);
         ctx.stroke();
         // Arrowhead
-        const head = 7;
+        const head = 6.5;
         ctx.beginPath();
         ctx.moveTo(vx, vy);
         ctx.lineTo(vx - Math.sin(ang - 0.4) * head, vy + Math.cos(ang - 0.4) * head);
         ctx.lineTo(vx - Math.sin(ang + 0.4) * head, vy + Math.cos(ang + 0.4) * head);
         ctx.closePath();
         ctx.fill();
-        // Crisp pill badge so ERA5 vector label never clashes with bright isochrone lines
-        const fromDeg = (stCur.spread_deg + 180) % 360;
+        // Crisp pill badge: show compass direction in True bearing mode, or clean Wind/VPD in Wind-aligned mode
+        const fromDeg = p.w.wind_from_deg;
         const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
         const compass = dirs[Math.round(fromDeg / 45) % 8];
-        const lbl = `FROM ${compass} ${fromDeg}° · ${stCur.wind_kmh} km/h · VPD ${stCur.vpd_kpa} kPa · HDW ${stCur.hdw}`;
+        const lbl =
+          wsWind > 0.5
+            ? `PREVAILING WIND · ${p.w.peak_wind_kmh} km/h · VPD ${stCur.vpd_kpa} kPa`
+            : `FROM ${compass} ${fromDeg}° · ${p.w.peak_wind_kmh} km/h · VPD ${stCur.vpd_kpa} kPa`;
         ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
         const tw = ctx.measureText(lbl).width;
         const bx = vx + 10;
