@@ -1330,10 +1330,10 @@ export class EmberEngine {
       ctx.globalAlpha = Math.min(0.022, p.alpha * wIso * dimMul * (0.004 + 0.005 * this.intensity));
       ctx.fill();
 
-      // Thin crisp luminous outline (matching Flare)
+      // Thin crisp luminous outline (matched identically with Flare)
       ctx.strokeStyle = col;
-      ctx.lineWidth = growing ? 1.65 : 1.05;
-      ctx.globalAlpha = Math.min(0.92, baseA * (growing ? 0.92 : 0.62));
+      ctx.lineWidth = growing ? 1.5 : 0.9;
+      ctx.globalAlpha = Math.min(0.85, baseA * (growing ? 0.9 : 0.62));
       ctx.stroke();
 
       // Subtle mid-progression contour inside the leaf
@@ -1516,8 +1516,8 @@ export class EmberEngine {
       ctx.fill();
 
       ctx.strokeStyle = col;
-      ctx.lineWidth = 1.05;
-      ctx.globalAlpha = Math.min(0.95, baseA * Math.max(0.75, baseScale));
+      ctx.lineWidth = 0.9;
+      ctx.globalAlpha = Math.min(0.65, baseA * baseScale * 0.72);
       ctx.stroke();
 
       // Subtle landmark caption for immediate human orientation
@@ -2143,8 +2143,8 @@ export class EmberEngine {
       ctx.fill();
       ctx.strokeStyle = '#EF4444';
       ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = 1.4;
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.shadowBlur = 0;
 
