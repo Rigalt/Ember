@@ -374,23 +374,15 @@ export class EmberEngine {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    const wasClick = this.dragTravel <= 5 && this.pointers.size === 1;
     this.pointers.delete(e.pointerId);
     if (this.pointers.size === 0 && this.dragging) {
       this.dragging = false;
       this.updateCursor();
     }
-    if (wasClick) {
-      if (this.hovered) {
-        this.setSelected(this.selected === this.hovered ? null : this.hovered);
-      } else if (this.selected) {
-        this.setSelected(null);
-      }
-    }
   };
 
   private updateCursor(): void {
-    this.canvas.style.cursor = this.dragging ? 'grabbing' : this.hovered ? 'pointer' : 'grab';
+    this.canvas.style.cursor = this.dragging ? 'grabbing' : this.hovered ? 'crosshair' : 'grab';
   }
 
   // ---------- public API ----------

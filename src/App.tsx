@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EmberEngine, FRP_COLORS, SEVERITY_COLORS, WEATHER_COLORS } from './engine';
-import { TelemetryStrip } from './TelemetryStrip';
 import {
   BIOME_LABELS,
   REGIME_LABELS,
@@ -213,7 +212,6 @@ export default function App() {
 
   const [pane, setPane] = useState<PaneMode>('both');
   const [hovered, setHovered] = useState<Wildfire | null>(null);
-  const [selected, setSelected] = useState<Wildfire | null>(null);
   const [visible, setVisible] = useState({ count: 0, totalHa: 0 });
   const [wide, setWide] = useState(() => window.innerWidth >= WIDE_BREAKPOINT);
   const [menuOpen, setMenuOpen] = useState(true);
@@ -236,7 +234,7 @@ export default function App() {
     if (!canvas || !stage) return;
     const engine = new EmberEngine(canvas, {
       onHover: setHovered,
-      onSelect: setSelected,
+      onSelect: () => {},
       onVisibleCount: (count, totalHa) => setVisible({ count, totalHa }),
       onPlayClock: setPlayLabel,
       onPlayEnd: () => setPlayState('idle'),
@@ -261,23 +259,6 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
-
-  // Keyboard shortcut: Escape unpins selected wildfire
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      if (e.key === 'Escape' && selected) {
-        engineRef.current?.selectById(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selected]);
-
-  // Smoothly lift stage center when bottom TelemetryStrip is visible so the bloom never hides behind it
-  useEffect(() => {
-    engineRef.current?.setLift(selected ? 128 : 0);
-  }, [selected]);
 
   useEffect(() => {
     menuOpenRef.current = menuOpen;
@@ -437,23 +418,6 @@ export default function App() {
         {playLabel && (
           <div className="pointer-events-none absolute bottom-12 left-3 font-mono text-lg tracking-wide text-orange-200/85 min-[900px]:bottom-14 min-[900px]:left-7 min-[900px]:text-2xl">
             {playLabel}
-          </div>
-        )}
-
-        {/* Pinned wildfire telemetry strip (bottom-center of stage) */}
-        {selected && (
-          <div
-            className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 min-[900px]:bottom-4"
-            style={{
-              left: wide ? `calc(50% - ${(menuOpen ? PANEL_W : 0) / 2}px)` : '50%',
-            }}
-          >
-            <TelemetryStrip
-              fire={selected}
-              progress={progress}
-              onProgressChange={setProgress}
-              onClose={() => engineRef.current?.selectById(null)}
-            />
           </div>
         )}
 
@@ -785,7 +749,7 @@ export default function App() {
             </div>
             <div className="flex items-center justify-between font-mono text-[10px] text-slate-500">
               <span>
-                {visible.count} of {data.length} events · click to pin
+                {visible.count} of {data.length} events shown
               </span>
               <div className="flex items-center gap-2.5">
                 <button
@@ -852,10 +816,6 @@ export default function App() {
               <Row k="FFWI / HDW" v={`${hovered.peak_fwi} · ${hovered.peak_hdw} (${hovered.min_rh_pct}% RH)`} />
               <Row k="L/B Ratio / Dur." v={`${hovered.elongation.toFixed(2)}× · ${hovered.duration_days}d`} />
             </dl>
-            <p className="mt-2.5 flex items-center justify-between border-t border-white/10 pt-2 font-mono text-[9.5px] text-slate-500">
-              <span>Click to pin & scrub</span>
-              <span className="text-sky-400/80">{hovered.weather_source}</span>
-            </p>
           </>
         )}
       </div>
