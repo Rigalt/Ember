@@ -1259,8 +1259,8 @@ export class EmberEngine {
       const taper = 1 - (s - 1) / Math.max(1, p.nSteps); // 1.0 at petiole -> ~0.1 at apex
       const st = p.w.steps[Math.min(p.nSteps - 1, s - 1)];
       ctx.strokeStyle = focused ? '#FEF3C7' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
-      ctx.lineWidth = focused ? 0.9 + 1.5 * taper : 0.45 + 0.75 * taper;
-      ctx.globalAlpha = focused ? Math.min(0.95, alpha * (0.55 + 0.4 * taper)) : Math.min(0.65, alpha * (0.28 + 0.35 * taper));
+      ctx.lineWidth = focused ? 0.5 + 0.75 * taper : 0.4 + 0.65 * taper;
+      ctx.globalAlpha = focused ? Math.min(0.75, alpha * (0.35 + 0.4 * taper)) : Math.min(0.55, alpha * (0.24 + 0.3 * taper));
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
@@ -1275,8 +1275,8 @@ export class EmberEngine {
       const [x1, y1] = this.toScreenKm(p, v.x1, v.y1, g, wsReal, wsEq, wsWind);
       const st = p.w.steps[v.step];
       ctx.strokeStyle = focused ? '#FDBA74' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
-      ctx.lineWidth = focused ? 1.0 : 0.55;
-      ctx.globalAlpha = focused ? Math.min(0.75, alpha * 0.62) : Math.min(0.45, alpha * 0.24);
+      ctx.lineWidth = focused ? 0.6 : 0.45;
+      ctx.globalAlpha = focused ? Math.min(0.48, alpha * 0.42) : Math.min(0.38, alpha * 0.2);
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.quadraticCurveTo(cx, cy, x1, y1);
@@ -1678,13 +1678,6 @@ export class EmberEngine {
       }
       if (maxIdx >= 1) ctx.lineTo(p.curveX[maxIdx], p.curveY[maxIdx]);
       ctx.stroke();
-
-      // Subtle glowing ember dot at the fire's peak-heat moment along its curve
-      ctx.fillStyle = '#FEF3C7';
-      ctx.globalAlpha = Math.min(0.8, baseA * 0.7);
-      ctx.beginPath();
-      ctx.arc(p.hitX, p.hitY, 1.8, 0, Math.PI * 2);
-      ctx.fill();
     }
     ctx.restore();
   }
@@ -2039,26 +2032,27 @@ export class EmberEngine {
           crestA = a;
         }
       }
+      // Subtle translucent leaf body fill + whisper-thin organic growth rings
       this.traceSmoothClosed(tmpX, tmpY);
       const fillGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, maxScreenR);
-      fillGrad.addColorStop(0, 'rgba(254, 240, 138, 0.22)');
-      fillGrad.addColorStop(0.35, 'rgba(249, 115, 22, 0.14)');
-      fillGrad.addColorStop(0.8, 'rgba(185, 28, 28, 0.08)');
-      fillGrad.addColorStop(1, 'rgba(8, 9, 12, 0.02)');
+      fillGrad.addColorStop(0, 'rgba(254, 240, 138, 0.30)');
+      fillGrad.addColorStop(0.4, 'rgba(249, 115, 22, 0.18)');
+      fillGrad.addColorStop(0.85, 'rgba(185, 28, 28, 0.10)');
+      fillGrad.addColorStop(1, 'rgba(8, 9, 12, 0.03)');
       ctx.fillStyle = fillGrad;
       ctx.fill();
 
-      // Draw ALL temporal isochrone rings of the focused fire so progression is crystal clear
+      // Delicate internal growth striations + fine leaf margin outline
       for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
         const isOuter = sIdx === maxIdx;
         const st = p.w.steps[sIdx];
         this.projectRing(p, sIdx, g, wsReal, wsEq, wsWind, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
-        ctx.strokeStyle = isOuter ? '#FFFFFF' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
-        ctx.lineWidth = isOuter ? 2.1 : 1.05;
-        ctx.shadowColor = isOuter ? 'rgba(254,240,138,0.85)' : 'transparent';
-        ctx.shadowBlur = isOuter ? 14 : 0;
-        ctx.globalAlpha = isOuter ? 1 : 0.28 + 0.58 * (sIdx / Math.max(1, maxIdx));
+        ctx.strokeStyle = isOuter ? '#FEF9C3' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
+        ctx.lineWidth = isOuter ? 1.15 : 0.55;
+        ctx.shadowColor = isOuter ? 'rgba(254,240,138,0.55)' : 'transparent';
+        ctx.shadowBlur = isOuter ? 6 : 0;
+        ctx.globalAlpha = isOuter ? 0.9 : 0.12 + 0.24 * (sIdx / Math.max(1, maxIdx));
         ctx.stroke();
       }
       ctx.shadowBlur = 0;
@@ -2132,11 +2126,11 @@ export class EmberEngine {
         ctx.fillText(lbl, bx, by + 2);
       }
 
-      // Luminous ignition origin pin
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#FFFFFF';
+      // Delicate ignition petiole pin
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#FEF9C3';
       ctx.beginPath();
-      ctx.arc(ox, oy, 3.8, 0, Math.PI * 2);
+      ctx.arc(ox, oy, 2.3, 0, Math.PI * 2);
       ctx.fill();
     } else if (wFrp > 0.4) {
       const { z } = this.cam;
