@@ -219,7 +219,6 @@ export default function App() {
   const [visible, setVisible] = useState({ count: 0, totalHa: 0 });
   const [wide, setWide] = useState(() => window.innerWidth >= WIDE_BREAKPOINT);
   const [menuOpen, setMenuOpen] = useState(true);
-  const [galleryMode, setGalleryMode] = useState(false);
   const menuOpenRef = useRef(true);
 
   const [playState, setPlayState] = useState<'idle' | 'playing' | 'paused'>('idle');
@@ -264,33 +263,29 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard shortcuts: Escape unpins selected wildfire; H toggles pure Gallery Mode
+  // Keyboard shortcut: Escape unpins selected wildfire
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      if (e.key === 'Escape') {
-        if (galleryMode) setGalleryMode(false);
-        else if (selected) engineRef.current?.selectById(null);
-      } else if (e.key === 'h' || e.key === 'H') {
-        setGalleryMode((g) => !g);
+      if (e.key === 'Escape' && selected) {
+        engineRef.current?.selectById(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selected, galleryMode]);
+  }, [selected]);
 
   // Smoothly lift stage center when bottom TelemetryStrip is visible so the bloom never hides behind it
   useEffect(() => {
-    engineRef.current?.setLift(selected && !galleryMode ? 128 : 0);
-  }, [selected, galleryMode]);
+    engineRef.current?.setLift(selected ? 128 : 0);
+  }, [selected]);
 
   useEffect(() => {
-    const showPanel = menuOpen && !galleryMode;
-    menuOpenRef.current = showPanel;
+    menuOpenRef.current = menuOpen;
     if (window.innerWidth >= WIDE_BREAKPOINT) {
-      engineRef.current?.setShift(showPanel ? 0 : (PANEL_W - VIEWER_INSETS.left) / 2);
+      engineRef.current?.setShift(menuOpen ? 0 : (PANEL_W - VIEWER_INSETS.left) / 2);
     }
-  }, [menuOpen, galleryMode]);
+  }, [menuOpen]);
 
   useEffect(() => {
     engineRef.current?.setData(data);
@@ -417,11 +412,7 @@ export default function App() {
         />
 
         {/* Top-left floating title block */}
-        <header
-          className={`em-fade-in pointer-events-none absolute left-3 top-3 transition-opacity duration-500 min-[900px]:left-7 min-[900px]:top-6 ${
-            galleryMode ? 'opacity-25' : 'opacity-100'
-          }`}
-        >
+        <header className="em-fade-in pointer-events-none absolute left-3 top-3 min-[900px]:left-7 min-[900px]:top-6">
           <h1 className="text-base font-light tracking-[0.55em] text-orange-100/90 min-[900px]:text-xl">
             EMBER
           </h1>
@@ -444,7 +435,7 @@ export default function App() {
         )}
 
         {/* Pinned wildfire telemetry strip (bottom-center of stage) */}
-        {selected && !galleryMode && (
+        {selected && (
           <div
             className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 min-[900px]:bottom-4"
             style={{
@@ -462,9 +453,7 @@ export default function App() {
 
         {/* Chronological playback controls (bottom-left) */}
         <div
-          className={`absolute bottom-3 left-3 z-10 flex h-9 items-center overflow-hidden rounded-lg border border-white/10 bg-[#0B0D12]/75 backdrop-blur-xl transition-opacity duration-300 min-[900px]:bottom-4 min-[900px]:left-7 ${
-            galleryMode ? 'pointer-events-none opacity-0' : 'opacity-100'
-          }`}
+          className="absolute bottom-3 left-3 z-10 flex h-9 items-center overflow-hidden rounded-lg border border-white/10 bg-[#0B0D12]/75 backdrop-blur-xl min-[900px]:bottom-4 min-[900px]:left-7"
           onPointerMove={(e) => e.stopPropagation()}
           onPointerEnter={onPointerLeave}
         >
@@ -507,9 +496,7 @@ export default function App() {
 
         {/* Zoom controls (bottom-right of stage) */}
         <div
-          className={`absolute bottom-3 flex flex-col items-end gap-2 transition-opacity duration-300 min-[900px]:bottom-4 ${
-            galleryMode ? 'pointer-events-none opacity-0' : 'opacity-100'
-          }`}
+          className="absolute bottom-3 flex flex-col items-end gap-2 min-[900px]:bottom-4"
           style={{ right: wide ? (menuOpen ? PANEL_W + 20 : 20) : 12 }}
         >
           <div
@@ -563,48 +550,27 @@ export default function App() {
         ))}
       </div>
 
-      {/* Desktop: Gallery Mode + Panel collapse toggle */}
-      <div
-        className="absolute top-4 z-30 hidden items-center gap-1.5 transition-[right] duration-300 min-[900px]:flex"
-        style={{ right: menuOpen && !galleryMode ? PANEL_W + 12 : 12 }}
+      {/* Desktop panel collapse toggle */}
+      <button
+        id="btn-menu-toggle"
+        type="button"
+        aria-label={menuOpen ? 'Hide controls' : 'Show controls'}
+        aria-expanded={menuOpen}
+        title={menuOpen ? 'Hide controls' : 'Show controls'}
+        onClick={() => setMenuOpen((o) => !o)}
         onPointerMove={(e) => e.stopPropagation()}
         onPointerEnter={onPointerLeave}
+        className="absolute top-4 z-30 hidden h-7 w-7 items-center justify-center rounded-md border border-white/10 bg-[#0B0D12]/80 font-mono text-sm text-slate-400 backdrop-blur-xl transition-[right,color] duration-300 hover:text-white min-[900px]:flex"
+        style={{ right: menuOpen ? PANEL_W + 12 : 12 }}
       >
-        <button
-          id="btn-gallery-toggle"
-          type="button"
-          aria-label={galleryMode ? 'Exit Gallery Mode (H)' : 'Gallery Mode — hide UI chrome (H)'}
-          aria-pressed={galleryMode}
-          title={galleryMode ? 'Exit Gallery Mode (H)' : 'Gallery Mode (H)'}
-          onClick={() => setGalleryMode((g) => !g)}
-          className={`flex h-7 items-center justify-center rounded-md border px-2 font-mono text-[10px] uppercase tracking-wider backdrop-blur-xl transition ${
-            galleryMode
-              ? 'border-orange-400/50 bg-orange-500/20 text-orange-200'
-              : 'border-white/10 bg-[#0B0D12]/80 text-slate-400 hover:text-white'
-          }`}
-        >
-          {galleryMode ? 'Exit Zen' : 'Zen'}
-        </button>
-        {!galleryMode && (
-          <button
-            id="btn-menu-toggle"
-            type="button"
-            aria-label={menuOpen ? 'Hide controls' : 'Show controls'}
-            aria-expanded={menuOpen}
-            title={menuOpen ? 'Hide controls' : 'Show controls'}
-            onClick={() => setMenuOpen((o) => !o)}
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/10 bg-[#0B0D12]/80 font-mono text-sm text-slate-400 backdrop-blur-xl transition hover:text-white"
-          >
-            {menuOpen ? '›' : '‹'}
-          </button>
-        )}
-      </div>
+        {menuOpen ? '›' : '‹'}
+      </button>
 
       {/* Docked right control panel */}
       <aside
         id="hud-panel"
         className={`overflow-y-auto overscroll-contain border-t border-white/10 bg-[#0B0D12] p-4 min-[900px]:absolute min-[900px]:right-0 min-[900px]:top-0 min-[900px]:block min-[900px]:h-full min-[900px]:w-[340px] min-[900px]:flex-none min-[900px]:border-l min-[900px]:border-t-0 min-[900px]:bg-[#0B0D12]/90 min-[900px]:p-5 min-[900px]:shadow-[-20px_0_60px_rgba(0,0,0,0.5)] min-[900px]:backdrop-blur-xl min-[900px]:transition-transform min-[900px]:duration-300 ${
-          menuOpen && !galleryMode ? '' : 'min-[900px]:pointer-events-none min-[900px]:translate-x-full'
+          menuOpen ? '' : 'min-[900px]:pointer-events-none min-[900px]:translate-x-full'
         } ${
           pane === 'canvas' ? 'hidden' : pane === 'controls' ? 'min-h-0 flex-1 pt-12' : 'min-h-0 flex-1'
         }`}
