@@ -81,8 +81,8 @@ const SPEED_OPTIONS = [
 const VIEW_OPTIONS = [
   { value: 'isochrone', label: 'Spread' },
   { value: 'frp', label: 'Flare' },
-  { value: 'envelope', label: 'Pulse' },
   { value: 'weather', label: 'Wind' },
+  { value: 'envelope', label: 'Pulse' },
   { value: 'map', label: 'Map' },
 ] as const satisfies ReadonlyArray<{ value: ViewMode; label: string }>;
 
