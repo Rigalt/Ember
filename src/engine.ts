@@ -1326,8 +1326,8 @@ export class EmberEngine {
       this.traceSmoothClosed(p.polyX, p.polyY);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      // Whisper-subtle per-fire fill so 65 overlapping leaves build rich glowing gradation
-      ctx.globalAlpha = Math.min(0.12, p.alpha * wIso * dimMul * (0.022 + 0.024 * this.intensity));
+      // Whisper-subtle per-fire fill so 65 overlapping leaves stay airy with rich tonal gradation
+      ctx.globalAlpha = Math.min(0.045, p.alpha * wIso * dimMul * (0.008 + 0.01 * this.intensity));
       ctx.fill();
 
       // Thin crisp luminous outline (matching Flare)
@@ -1512,7 +1512,7 @@ export class EmberEngine {
       this.traceCenteredSilhouette(p, maxIdx, bx, by, scalePx);
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.28, baseA * (0.11 + 0.09 * this.intensity));
+      ctx.globalAlpha = Math.min(0.15, baseA * (0.06 + 0.05 * this.intensity));
       ctx.fill();
 
       ctx.strokeStyle = col;
