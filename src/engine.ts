@@ -220,6 +220,23 @@ interface Geo {
   py1: number;
 }
 
+function wrapAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r <= -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+interface MorphPose {
+  ax: number;
+  ay: number;
+  offX: number;
+  offY: number;
+  scaleX: number;
+  scaleY: number;
+  rot: number;
+}
+
 export interface EngineCallbacks {
   onHover: (w: Wildfire | null) => void;
   onSelect: (w: Wildfire | null) => void;
@@ -391,7 +408,7 @@ export class EmberEngine {
   // ---------- public API ----------
 
   setData(wildfires: Wildfire[]): void {
-    this.fires = wildfires.map((w) => this.prepare(w));
+    this.fires = wildfires.map((w) => this.prepare(w)).sort((a, b) => b.w.area_ha - a.w.area_ha);
     this.intro = this.fires.length > 0 ? 0 : 1;
     this.assignGroups(this.curLayout.key);
     const reaches = this.fires.map((p) => p.maxR).sort((a, b) => a - b);
@@ -1016,11 +1033,7 @@ export class EmberEngine {
         ctx.save();
         clipTo(h);
       }
-      if (wIso > 0.01)
-        this.drawIsochroneLayer(h, wIso, wsReal, wsEq, wsDist, wDir, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
-      if (wFrp > 0.01) this.drawFrpLayer(h, wFrp, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, focusFire);
-      if (wWx > 0.01) this.drawWeatherLayer(h, wWx, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, focusFire);
-      if (wMap > 0.01) this.drawMapLayer(h, wMap, swapE, colorBy, progress, dimMul, baseScale, focusFire);
+      this.drawUnifiedLayer(h, w, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
       if (clipSplit) ctx.restore();
     }
 
@@ -1199,106 +1212,148 @@ export class EmberEngine {
     ctx.closePath();
   }
 
-  /** Smoothly projects an isochrone ring at any fractional step (0..nSteps-1) for silky 60fps timelapse growth. */
-  private projectRingSmooth(
+  /** Computes the smoothly morphed screen pose (position, centroid offset, scale, shortest-arc rotation) across all 5 views. */
+  private computeMorphPose(
     p: Prepared,
-    fracStep: number,
+    maxIdx: number,
     g: Geo,
+    w: number[],
     wsReal: number,
     wsEq: number,
     wsDist: number,
-    wDir: number,
+  ): MorphPose {
+    const [wDirect, wTrue, wFrp, wWx, wMap] = w;
+    const wIso = wDirect + wTrue;
+    const { z, tx, ty } = this.cam;
+
+    // 1. Anchor (ax, ay)
+    let ax = 0;
+    let ay = 0;
+    if (wIso > 1e-4) {
+      ax += wIso * (g.cx * z + tx);
+      ay += wIso * (g.cy * z + ty);
+    }
+    if (wFrp > 1e-4) {
+      const [fx, fy] = this.flareToXY(g, p.w.area_ha, p.w.peak_frp);
+      ax += wFrp * fx;
+      ay += wFrp * fy;
+    }
+    if (wWx > 1e-4) {
+      const [wx, wy] = this.atmoToXY(g, p.w.peak_wind_kmh, p.w.peak_vpd_kpa);
+      ax += wWx * wx;
+      ay += wWx * wy;
+    }
+    if (wMap > 1e-4) {
+      ax += wMap * ((g.cx + p.mlon * g.mk) * z + tx);
+      ay += wMap * ((g.cy - p.mlat * g.mk) * z + ty);
+    }
+
+    // 2. Local centroid offset (Flare & Wind center on fire centroid; Direct, True & Map pin ignition origin)
+    const wCent = wFrp + wWx;
+    const offX = wCent > 1e-4 ? wCent * p.midX[Math.min(p.nSteps, maxIdx + 1)] * 0.52 : 0;
+    const offY = wCent > 1e-4 ? wCent * p.midY[Math.min(p.nSteps, maxIdx + 1)] * 0.52 : 0;
+
+    // 3. Screen scales (px per km)
+    let scaleX = 0;
+    let scaleY = 0;
+    if (wIso > 1e-4) {
+      const pxIso = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale)) * z;
+      scaleX += wIso * pxIso;
+      scaleY += wIso * pxIso;
+    }
+    if (wFrp > 1e-4) {
+      const pxFrp = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 13);
+      scaleX += wFrp * pxFrp;
+      scaleY += wFrp * pxFrp;
+    }
+    if (wWx > 1e-4) {
+      const pxWx = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 12);
+      scaleX += wWx * pxWx;
+      scaleY += wWx * pxWx;
+    }
+    if (wMap > 1e-4) {
+      const cosLat = Math.max(0.25, Math.cos((p.mlat * Math.PI) / 180));
+      const pxPerKmLat = (g.mk / 111.19) * z;
+      const minRadiusPx = 2.6 * Math.pow(z, 0.35);
+      const trueMaxPx = p.maxR * pxPerKmLat;
+      const boost = trueMaxPx < minRadiusPx ? minRadiusPx / Math.max(0.01, trueMaxPx) : 1;
+      const pxMapY = pxPerKmLat * boost;
+      scaleX += wMap * (pxMapY / cosLat);
+      scaleY += wMap * pxMapY;
+    }
+
+    // 4. Shortest-arc blended rotation using first active mode as stable reference
+    const rots = [p.directRot, 0, p.directRot, p.windRot + Math.PI / 2, 0];
+    let rRef = 0;
+    let hasRef = false;
+    for (let i = 0; i < 5; i++) {
+      if (w[i] > 1e-4) {
+        rRef = rots[i];
+        hasRef = true;
+        break;
+      }
+    }
+    let rot = rRef;
+    if (hasRef) {
+      let delta = 0;
+      for (let i = 0; i < 5; i++) {
+        if (w[i] > 1e-4) delta += w[i] * wrapAngle(rots[i] - rRef);
+      }
+      rot = rRef + delta;
+    }
+
+    return { ax, ay, offX, offY, scaleX, scaleY, rot };
+  }
+
+  /** Projects a fire ring using its morphed pose, returning max screen radius. */
+  private projectMorphedRing(
+    p: Prepared,
+    fracStep: number,
+    smooth: boolean,
+    pose: MorphPose,
     outX: Float32Array,
     outY: Float32Array,
-  ): void {
-    const { z, tx, ty } = this.cam;
-    const ox = g.cx * z + tx;
-    const oy = g.cy * z + ty;
-    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale);
-    const rot = wDir * p.directRot;
-    const cosR = Math.cos(rot);
-    const sinR = Math.sin(rot);
+  ): number {
+    const cosR = Math.cos(pose.rot);
+    const sinR = Math.sin(pose.rot);
     const i0 = Math.min(p.nSteps - 1, Math.max(0, Math.floor(fracStep)));
     const i1 = Math.min(p.nSteps - 1, i0 + 1);
     const t = fracStep - Math.floor(fracStep);
     const r0 = p.w.steps[i0].radii_km;
     const r1 = p.w.steps[i1].radii_km;
-    // Grow smoothly from 0 at ignition (fracStep < 1 blends from 0 -> step 0)
     const growIn = fracStep < 1 ? easeInOutCubic(clamp01(fracStep)) : 1;
+    let maxR = 0;
     for (let a = 0; a < N_ANGLES; a++) {
-      const rKm = (fracStep < 1 ? r0[a] * growIn : lerp(r0[a], r1[a], t));
-      const rPx = rKm * pxPerKm * z;
-      const ux = COS_A[a];
-      const uy = SIN_A[a];
-      const rx = ux * cosR - uy * sinR;
-      const ry = ux * sinR + uy * cosR;
-      outX[a] = ox + rx * rPx;
-      outY[a] = oy + ry * rPx;
+      const rKm = smooth ? (fracStep < 1 ? r0[a] * growIn : lerp(r0[a], r1[a], t)) : r0[a];
+      const kx = COS_A[a] * rKm - pose.offX;
+      const ky = SIN_A[a] * rKm - pose.offY;
+      const rx = kx * cosR - ky * sinR;
+      const ry = kx * sinR + ky * cosR;
+      const dx = rx * pose.scaleX;
+      const dy = ry * pose.scaleY;
+      outX[a] = pose.ax + dx;
+      outY[a] = pose.ay + dy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) maxR = d;
     }
+    return maxR;
   }
 
-  private projectRing(
-    p: Prepared,
-    stepIdx: number,
-    g: Geo,
-    wsReal: number,
-    wsEq: number,
-    wsDist: number,
-    wDir: number,
-    outX: Float32Array,
-    outY: Float32Array,
-  ): void {
-    const { z, tx, ty } = this.cam;
-    const ox = g.cx * z + tx;
-    const oy = g.cy * z + ty;
-    const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale);
-    const rot = wDir * p.directRot;
-    const cosR = Math.cos(rot);
-    const sinR = Math.sin(rot);
-    const radii = p.w.steps[stepIdx].radii_km;
-    for (let a = 0; a < N_ANGLES; a++) {
-      const rPx = radii[a] * pxPerKm * z;
-      const ux = COS_A[a];
-      const uy = SIN_A[a];
-      const rx = ux * cosR - uy * sinR;
-      const ry = ux * sinR + uy * cosR;
-      outX[a] = ox + rx * rPx;
-      outY[a] = oy + ry * rPx;
-    }
+  private toMorphedScreenKm(kx: number, ky: number, pose: MorphPose): [number, number] {
+    const cosR = Math.cos(pose.rot);
+    const sinR = Math.sin(pose.rot);
+    const lx = kx - pose.offX;
+    const ly = ky - pose.offY;
+    const rx = lx * cosR - ly * sinR;
+    const ry = lx * sinR + ly * cosR;
+    return [pose.ax + rx * pose.scaleX, pose.ay + ry * pose.scaleY];
   }
 
-  /** Projects a local fire coordinate (km from ignition) into screen pixels. */
-  private toScreenKm(
-    p: Prepared,
-    kx: number,
-    ky: number,
-    g: Geo,
-    wsReal: number,
-    wsEq: number,
-    wsDist: number,
-    wDir: number,
-  ): [number, number] {
-    const { z, tx, ty } = this.cam;
-    const ox = g.cx * z + tx;
-    const oy = g.cy * z + ty;
-    const pxPerKm = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale)) * z;
-    const rot = wDir * p.directRot;
-    const cosR = Math.cos(rot);
-    const sinR = Math.sin(rot);
-    const rx = kx * cosR - ky * sinR;
-    const ry = kx * sinR + ky * cosR;
-    return [ox + rx * pxPerKm, oy + ry * pxPerKm];
-  }
-
-  /** Draws the botanical petiole, tapered midrib, and curved lateral leaf veins for one fire. */
-  private drawFireVenation(
+  /** Draws the botanical petiole, tapered midrib, and curved lateral leaf veins for one fire using its morphed pose. */
+  private drawFireVenationMorphed(
     p: Prepared,
     maxIdx: number,
-    g: Geo,
-    wsReal: number,
-    wsEq: number,
-    wsDist: number,
-    wsWind: number,
+    pose: MorphPose,
     colorBy: ColorMetric,
     alpha: number,
     focused: boolean,
@@ -1309,12 +1364,11 @@ export class EmberEngine {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Primary spine: petiole (0,0) -> tapered midrib segments up to maxIdx + 1
     const lastNode = Math.min(p.nSteps, maxIdx + 1);
     for (let s = 1; s <= lastNode; s++) {
-      const [x0, y0] = this.toScreenKm(p, p.midX[s - 1], p.midY[s - 1], g, wsReal, wsEq, wsDist, wsWind);
-      const [x1, y1] = this.toScreenKm(p, p.midX[s], p.midY[s], g, wsReal, wsEq, wsDist, wsWind);
-      const taper = 1 - (s - 1) / Math.max(1, p.nSteps); // 1.0 at petiole -> ~0.1 at apex
+      const [x0, y0] = this.toMorphedScreenKm(p.midX[s - 1], p.midY[s - 1], pose);
+      const [x1, y1] = this.toMorphedScreenKm(p.midX[s], p.midY[s], pose);
+      const taper = 1 - (s - 1) / Math.max(1, p.nSteps);
       const st = p.w.steps[Math.min(p.nSteps - 1, s - 1)];
       ctx.strokeStyle = focused ? '#FCA5A5' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.5 + 0.75 * taper : 0.4 + 0.65 * taper;
@@ -1325,12 +1379,11 @@ export class EmberEngine {
       ctx.stroke();
     }
 
-    // 2. Secondary lateral veins branching gracefully off the midrib into flank lobes
     for (const v of p.veins) {
       if (v.step > maxIdx) continue;
-      const [x0, y0] = this.toScreenKm(p, v.x0, v.y0, g, wsReal, wsEq, wsDist, wsWind);
-      const [cx, cy] = this.toScreenKm(p, v.cx, v.cy, g, wsReal, wsEq, wsDist, wsWind);
-      const [x1, y1] = this.toScreenKm(p, v.x1, v.y1, g, wsReal, wsEq, wsDist, wsWind);
+      const [x0, y0] = this.toMorphedScreenKm(v.x0, v.y0, pose);
+      const [cx, cy] = this.toMorphedScreenKm(v.cx, v.cy, pose);
+      const [x1, y1] = this.toMorphedScreenKm(v.x1, v.y1, pose);
       const st = p.w.steps[v.step];
       ctx.strokeStyle = focused ? '#EF4444' : metricColor(colorBy, st.frp_mw, st.dnbr, st.fwi);
       ctx.lineWidth = focused ? 0.6 : 0.45;
@@ -1343,13 +1396,13 @@ export class EmberEngine {
     ctx.restore();
   }
 
-  private drawIsochroneLayer(
+  /** Unified single-pass morphing layer: every fire glides smoothly in position, scale, and rotation between all 5 views. */
+  private drawUnifiedLayer(
     h: number,
-    wIso: number,
+    w: number[],
     wsReal: number,
     wsEq: number,
     wsDist: number,
-    wsWind: number,
     swapE: number,
     colorBy: ColorMetric,
     progress: number,
@@ -1359,6 +1412,12 @@ export class EmberEngine {
     focusFire: Prepared | null,
   ): void {
     const { ctx } = this;
+    const { z } = this.cam;
+    const [wDirect, wTrue, wFrp, wWx, wMap] = w;
+    const wIso = wDirect + wTrue;
+    const wMini = wFrp + wWx;
+    const fillDensity = clamp01(Math.pow(65 / Math.max(this.lastCount, 1), 0.75));
+
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     const tmpX = new Float32Array(N_ANGLES);
@@ -1371,47 +1430,68 @@ export class EmberEngine {
       if (fracStep < 0) continue;
 
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-      // Smoothly interpolate outer ring during timelapse / intro for silky 60fps expansion
-      if (growing || this.intro < 1) {
-        this.projectRingSmooth(p, fracStep, g, wsReal, wsEq, wsDist, wsWind, p.polyX, p.polyY);
-      } else {
-        this.projectRing(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, p.polyX, p.polyY);
-      }
-      p.hitX = g.cx * this.cam.z + this.cam.tx;
-      p.hitY = g.cy * this.cam.z + this.cam.ty;
+      const pose = this.computeMorphPose(p, maxIdx, g, w, wsReal, wsEq, wsDist);
+      const maxR = this.projectMorphedRing(p, fracStep, growing || this.intro < 1, pose, p.polyX, p.polyY);
+
+      p.hitX = pose.ax;
+      p.hitY = pose.ay;
+      p.hitR = Math.max(wMap > 0.5 ? 7 : 10, maxR + 2);
 
       if (p === focusFire) continue;
 
       const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      const baseA = p.alpha * wIso * dimMul * baseScale;
+      const baseVis = p.alpha * dimMul;
 
-      // Unified filled-leaf silhouette: subtle luminous translucent fill + crisp thin outline
-      this.traceSmoothClosed(p.polyX, p.polyY);
-      ctx.globalCompositeOperation = 'screen';
-      ctx.fillStyle = col;
-      // Ultra-light density-aware fill so 480+ overlapping leaves stay airy with delicate crimson gradation
-      const fillDensity = clamp01(Math.pow(65 / Math.max(this.lastCount, 1), 0.75));
-      ctx.globalAlpha = Math.min(0.018, p.alpha * wIso * dimMul * (0.003 + 0.004 * this.intensity) * fillDensity);
-      ctx.fill();
-
-      // Thin crisp luminous outline (constant width & brightness while growing and once finished)
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 0.9;
-      ctx.globalAlpha = Math.min(0.85, baseA * 0.62);
-      ctx.stroke();
-
-      // Subtle mid-progression contour inside the leaf
-      if (maxIdx >= 4) {
-        const midIdx = Math.floor(maxIdx * 0.52);
-        this.projectRing(p, midIdx, g, wsReal, wsEq, wsDist, wsWind, tmpX, tmpY);
-        this.traceSmoothClosed(tmpX, tmpY);
-        ctx.lineWidth = 0.65;
-        ctx.globalAlpha = Math.min(0.35, baseA * 0.18);
+      // 1. Wind tunnel cyan streamline fades in/out attached to the fire's morphed anchor
+      if (wWx > 0.02) {
+        const streamLen = (14 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 44) * Math.sqrt(z);
+        const sx0 = pose.ax - maxR * 0.65 - streamLen;
+        const sx1 = pose.ax - maxR * 0.3;
+        const sGrad = ctx.createLinearGradient(sx0, pose.ay, sx1, pose.ay);
+        sGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+        sGrad.addColorStop(1, 'rgba(56, 189, 248, 0.75)');
+        ctx.strokeStyle = sGrad;
+        ctx.lineWidth = 0.9;
+        ctx.globalAlpha = Math.min(0.65, baseVis * wWx * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(sx0, pose.ay);
+        ctx.lineTo(sx1, pose.ay);
         ctx.stroke();
       }
 
-      if (showVenation) {
-        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, colorBy, baseA, false);
+      // 2. Smoothly blended silhouette fill & outline across Direct / True / Flare / Wind / Map
+      this.traceSmoothClosed(p.polyX, p.polyY);
+
+      const isoFillA = Math.min(0.018, baseVis * (0.003 + 0.004 * this.intensity) * fillDensity);
+      const miniFillA = Math.min(0.09, baseVis * (0.035 + 0.03 * this.intensity));
+      const mapFillA = Math.min(0.68, baseVis * (0.32 + 0.22 * this.intensity));
+      ctx.fillStyle = wMap > 0.5 ? '#FB7185' : col;
+      ctx.globalAlpha = wIso * isoFillA + wMini * miniFillA + wMap * mapFillA;
+      ctx.fill();
+
+      const isoStrokeA = Math.min(0.85, baseVis * baseScale * 0.62);
+      const miniStrokeA = Math.min(0.65, baseVis * baseScale * 0.72);
+      const mapStrokeA = Math.min(0.92, baseVis * (0.58 + 0.22 * this.intensity));
+      ctx.strokeStyle = wMap > 0.5 ? '#FCA5A5' : col;
+      ctx.lineWidth = lerp(0.9, 0.85, wMap);
+      ctx.globalAlpha = wIso * isoStrokeA + wMini * miniStrokeA + wMap * mapStrokeA;
+      ctx.stroke();
+
+      // 3. Direct / True internal contour & botanical venation travel with the shape as they fade
+      if (wIso > 0.02) {
+        const isoBaseA = baseVis * wIso * baseScale;
+        if (maxIdx >= 4) {
+          const midIdx = Math.floor(maxIdx * 0.52);
+          this.projectMorphedRing(p, midIdx, false, pose, tmpX, tmpY);
+          this.traceSmoothClosed(tmpX, tmpY);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 0.65;
+          ctx.globalAlpha = Math.min(0.35, isoBaseA * 0.18);
+          ctx.stroke();
+        }
+        if (showVenation) {
+          this.drawFireVenationMorphed(p, maxIdx, pose, colorBy, isoBaseA, false);
+        }
       }
     }
     ctx.restore();
@@ -1515,85 +1595,6 @@ export class EmberEngine {
     return wsReal * realPxPerKm + wsEq * (sz * p.eqScale) + wsDist * (sz * 1.45 * p.distScale);
   }
 
-  /** Traces a fire's actual smooth closed silhouette centered on its own geometric centroid (wind-aligned to match Spread). */
-  private traceCenteredSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, pxPerKm: number): number {
-    const rad = p.w.steps[stepIdx].radii_km;
-    const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
-    const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
-    const cosR = Math.cos(p.windRot);
-    const sinR = Math.sin(p.windRot);
-    const xs = new Float32Array(N_ANGLES);
-    const ys = new Float32Array(N_ANGLES);
-    let maxR = 0;
-    for (let a = 0; a < N_ANGLES; a++) {
-      const kx = COS_A[a] * rad[a] - centX;
-      const ky = SIN_A[a] * rad[a] - centY;
-      const rx = kx * cosR - ky * sinR;
-      const ry = kx * sinR + ky * cosR;
-      const dx = rx * pxPerKm;
-      const dy = ry * pxPerKm;
-      xs[a] = cx + dx;
-      ys[a] = cy + dy;
-      const d = Math.hypot(dx, dy);
-      if (d > maxR) maxR = d;
-    }
-    this.traceSmoothClosed(xs, ys);
-    return maxR;
-  }
-
-  private drawFrpLayer(
-    h: number,
-    wFrp: number,
-    wsReal: number,
-    wsEq: number,
-    wsDist: number,
-    swapE: number,
-    colorBy: ColorMetric,
-    progress: number,
-    dimMul: number,
-    baseScale: number,
-    focusFire: Prepared | null,
-  ): void {
-    const { ctx } = this;
-    ctx.save();
-
-    // Draw largest silhouettes first so smaller fires sit cleanly ON TOP and are never buried
-    const ordered = this.fires
-      .filter((p) => p.grp === h && p.alpha >= 0.005)
-      .sort((a, b) => b.w.area_ha - a.w.area_ha);
-
-    for (const p of ordered) {
-      const g = this.geoFor(p, swapE);
-      const { fracStep } = this.stepFraction(p, progress);
-      if (fracStep < 0) continue;
-      const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-
-      const [bx, by] = this.flareToXY(g, p.w.area_ha, p.w.peak_frp);
-      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 13);
-
-      const maxR = this.traceCenteredSilhouette(p, maxIdx, bx, by, pxPerKm);
-      p.hitX = bx;
-      p.hitY = by;
-      p.hitR = Math.max(10, maxR + 2);
-
-      if (p === focusFire) continue;
-      const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      const baseA = p.alpha * wFrp * dimMul;
-
-      // Exact same unified style as Spread: subtle translucent luminous fill + crisp thin outline
-      ctx.globalCompositeOperation = 'screen';
-      ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.09, baseA * (0.035 + 0.03 * this.intensity));
-      ctx.fill();
-
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 0.9;
-      ctx.globalAlpha = Math.min(0.65, baseA * baseScale * 0.72);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   // ---------- View 4: Wind (Visual Wind Tunnel — Real Fire Silhouettes + Wind Streamlines) ----------
 
   /** Maps (peak_wind_kmh, peak_vpd_kpa) -> (x, y) in a horizontal wind tunnel (wind blowing left -> right). */
@@ -1684,103 +1685,6 @@ export class EmberEngine {
     ctx.restore();
   }
 
-  /** Traces a fire silhouette rotated horizontally pointing right (downwind -> +X) for the Wind Tunnel. */
-  private traceWindAlignedRightSilhouette(p: Prepared, stepIdx: number, cx: number, cy: number, pxPerKm: number): number {
-    const rad = p.w.steps[stepIdx].radii_km;
-    const centX = p.midX[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
-    const centY = p.midY[Math.min(p.nSteps, stepIdx + 1)] * 0.52;
-    const rot = p.windRot + Math.PI / 2;
-    const cosR = Math.cos(rot);
-    const sinR = Math.sin(rot);
-    const xs = new Float32Array(N_ANGLES);
-    const ys = new Float32Array(N_ANGLES);
-    let maxR = 0;
-    for (let a = 0; a < N_ANGLES; a++) {
-      const kx = COS_A[a] * rad[a] - centX;
-      const ky = SIN_A[a] * rad[a] - centY;
-      const rx = kx * cosR - ky * sinR;
-      const ry = kx * sinR + ky * cosR;
-      const dx = rx * pxPerKm;
-      const dy = ry * pxPerKm;
-      xs[a] = cx + dx;
-      ys[a] = cy + dy;
-      const d = Math.hypot(dx, dy);
-      if (d > maxR) maxR = d;
-    }
-    this.traceSmoothClosed(xs, ys);
-    return maxR;
-  }
-
-  private drawWeatherLayer(
-    h: number,
-    wWx: number,
-    wsReal: number,
-    wsEq: number,
-    wsDist: number,
-    swapE: number,
-    colorBy: ColorMetric,
-    progress: number,
-    dimMul: number,
-    baseScale: number,
-    focusFire: Prepared | null,
-  ): void {
-    const { ctx } = this;
-    const { z } = this.cam;
-    ctx.save();
-
-    // Draw largest silhouettes first so smaller high-wind fires sit cleanly on top
-    const ordered = this.fires
-      .filter((p) => p.grp === h && p.alpha >= 0.005)
-      .sort((a, b) => b.w.area_ha - a.w.area_ha);
-
-    for (const p of ordered) {
-      const g = this.geoFor(p, swapE);
-      const { fracStep } = this.stepFraction(p, progress);
-      if (fracStep < 0) continue;
-      const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-
-      const [bx, by] = this.atmoToXY(g, p.w.peak_wind_kmh, p.w.peak_vpd_kpa);
-      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 12);
-      const maxR = this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
-
-      p.hitX = bx;
-      p.hitY = by;
-      p.hitR = Math.max(10, maxR + 2);
-
-      if (p === focusFire) continue;
-      const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      const baseA = p.alpha * wWx * dimMul;
-
-      // 1. Sleek icy-cyan wind streamline pushing into the fire from the left (length = wind speed!)
-      const streamLen = (14 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 44) * Math.sqrt(z);
-      const sx0 = bx - maxR * 0.65 - streamLen;
-      const sx1 = bx - maxR * 0.3;
-      const sGrad = ctx.createLinearGradient(sx0, by, sx1, by);
-      sGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-      sGrad.addColorStop(1, 'rgba(56, 189, 248, 0.75)');
-      ctx.globalCompositeOperation = 'screen';
-      ctx.strokeStyle = sGrad;
-      ctx.lineWidth = 0.9;
-      ctx.globalAlpha = Math.min(0.65, baseA * 0.55);
-      ctx.beginPath();
-      ctx.moveTo(sx0, by);
-      ctx.lineTo(sx1, by);
-      ctx.stroke();
-
-      // 2. Actual fire silhouette pointing straight right with the wind (honors Spread Scale!)
-      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
-      ctx.fillStyle = col;
-      ctx.globalAlpha = Math.min(0.09, baseA * (0.035 + 0.03 * this.intensity));
-      ctx.fill();
-
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 0.9;
-      ctx.globalAlpha = Math.min(0.65, baseA * baseScale * 0.72);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   // ---------- View 5: Global Geography Map ----------
 
   private drawLand(alpha: number, s: number): void {
@@ -1839,96 +1743,6 @@ export class EmberEngine {
     }
   }
 
-  /** Traces a fire's actual burned-area polygon in true geographic orientation on the Map view. */
-  private traceMapArea(p: Prepared, stepIdx: number, sx: number, sy: number, g: Geo): number {
-    const { z } = this.cam;
-    const rad = p.w.steps[stepIdx].radii_km;
-    // True geographic km -> px on equirectangular projection (with latitude cos scaling for longitude)
-    const kmPerDegLat = 111.19;
-    const cosLat = Math.max(0.25, Math.cos((p.mlat * Math.PI) / 180));
-    const pxPerKmLat = (g.mk / kmPerDegLat) * z;
-    // Gentle minimum visual scale at world zoom so real burn shapes stay legible, converging to 1:1 true km when zoomed in
-    const minRadiusPx = 2.6 * Math.pow(z, 0.35);
-    const trueMaxPx = p.maxR * pxPerKmLat;
-    const boost = trueMaxPx < minRadiusPx ? minRadiusPx / Math.max(0.01, trueMaxPx) : 1;
-
-    const xs = new Float32Array(N_ANGLES);
-    const ys = new Float32Array(N_ANGLES);
-    let maxR = 0;
-    for (let a = 0; a < N_ANGLES; a++) {
-      const rPxY = rad[a] * pxPerKmLat * boost;
-      const rPxX = rPxY / cosLat;
-      const dx = COS_A[a] * rPxX;
-      const dy = SIN_A[a] * rPxY;
-      xs[a] = sx + dx;
-      ys[a] = sy + dy;
-      const d = Math.hypot(dx, dy);
-      if (d > maxR) maxR = d;
-    }
-    this.traceSmoothClosed(xs, ys);
-    return maxR;
-  }
-
-  private drawMapLayer(
-    h: number,
-    wMap: number,
-    swapE: number,
-    colorBy: ColorMetric,
-    progress: number,
-    dimMul: number,
-    _baseScale: number,
-    focusFire: Prepared | null,
-  ): void {
-    const { ctx } = this;
-    const { z, tx, ty } = this.cam;
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-
-    for (const p of this.fires) {
-      if (p.grp !== h || p.alpha < 0.005) continue;
-      const g = this.geoFor(p, swapE);
-      const { fracStep } = this.stepFraction(p, progress);
-      if (fracStep < 0) continue;
-      const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-
-      const sx = (g.cx + p.mlon * g.mk) * z + tx;
-      const sy = (g.cy - p.mlat * g.mk) * z + ty;
-
-      // Render the actual fire area polygon (no pin spot!) in bright, high-visibility flame colors
-      const maxR = this.traceMapArea(p, maxIdx, sx, sy, g);
-      p.hitX = sx;
-      p.hitY = sy;
-      p.hitR = Math.max(7, maxR + 3);
-
-      if (p === focusFire) continue;
-      const baseA = p.alpha * wMap * dimMul;
-
-      // Brightened high-visibility fill & crisp edge so real burn scars pop clearly on dark landmasses
-      const fillCol =
-        colorBy === 'severity'
-          ? '#FDE047'
-          : colorBy === 'weather'
-            ? '#7DD3FC'
-            : '#FB7185';
-      const strokeCol =
-        colorBy === 'severity'
-          ? '#FEF08A'
-          : colorBy === 'weather'
-            ? '#BAE6FD'
-            : '#FCA5A5';
-
-      ctx.fillStyle = fillCol;
-      ctx.globalAlpha = Math.min(0.68, baseA * (0.32 + 0.22 * this.intensity));
-      ctx.fill();
-
-      ctx.strokeStyle = strokeCol;
-      ctx.lineWidth = 0.85;
-      ctx.globalAlpha = Math.min(0.92, baseA * (0.58 + 0.22 * this.intensity));
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   // ---------- Focused (Hovered or Pinned) Wildfire Highlight ----------
 
   private drawFocusedFire(
@@ -1945,73 +1759,101 @@ export class EmberEngine {
     showVenation: boolean,
   ): void {
     const { ctx } = this;
-    const [wDirect, wTrue, wFrp, wWx, wMap] = w;
+    const [wDirect, wTrue, , wWx, wMap] = w;
     const wIso = wDirect + wTrue;
     const g = this.geoFor(p, swapE);
     const { fracStep } = this.stepFraction(p, progress);
     if (fracStep < 0) return;
     const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
 
+    const { z } = this.cam;
+    const tmpX = new Float32Array(N_ANGLES);
+    const tmpY = new Float32Array(N_ANGLES);
+    const pose = this.computeMorphPose(p, maxIdx, g, w, wsReal, wsEq, wsDist);
+    const maxR = this.projectMorphedRing(p, maxIdx, false, pose, tmpX, tmpY);
+
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
 
-    if (wIso > 0.4) {
-      const tmpX = new Float32Array(N_ANGLES);
-      const tmpY = new Float32Array(N_ANGLES);
-      const { z, tx, ty } = this.cam;
-      const ox = g.cx * z + tx;
-      const oy = g.cy * z + ty;
+    // Illuminated cyan wind streamline + arrow in Wind Tunnel view
+    if (wWx > 0.05) {
+      const streamLen = (18 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 48) * Math.sqrt(z);
+      const sx0 = pose.ax - maxR * 0.65 - streamLen;
+      const sx1 = pose.ax - maxR * 0.25;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.fillStyle = '#38BDF8';
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.92 * wWx;
+      ctx.beginPath();
+      ctx.moveTo(sx0, pose.ay);
+      ctx.lineTo(sx1, pose.ay);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(sx1 + 4, pose.ay);
+      ctx.lineTo(sx1 - 3, pose.ay - 3.5);
+      ctx.lineTo(sx1 - 3, pose.ay + 3.5);
+      ctx.closePath();
+      ctx.fill();
+    }
 
-      // Radial thermal gradient fill inside outermost isochrone
-      this.projectRing(p, maxIdx, g, wsReal, wsEq, wsDist, wDir, tmpX, tmpY);
-      let maxScreenR = 24;
-      for (let a = 0; a < N_ANGLES; a++) {
-        const d = Math.hypot(tmpX[a] - ox, tmpY[a] - oy);
-        if (d > maxScreenR) maxScreenR = d;
-      }
-      // Deep crimson-fire radial body fill (lighter, redder ember wash)
-      this.traceSmoothClosed(tmpX, tmpY);
-      const fillGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, maxScreenR);
+    // Main silhouette body fill (glides seamlessly across all 5 views)
+    this.traceSmoothClosed(tmpX, tmpY);
+    if (wMap > 0.5) {
+      ctx.fillStyle = 'rgba(252, 165, 165, 0.55)';
+      ctx.globalAlpha = 1;
+      ctx.fill();
+    } else {
+      const fillGrad = ctx.createRadialGradient(pose.ax, pose.ay, 1, pose.ax, pose.ay, Math.max(12, maxR));
       fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
-      fillGrad.addColorStop(0.32, 'rgba(220, 38, 38, 0.16)');
-      fillGrad.addColorStop(0.72, 'rgba(185, 28, 28, 0.10)');
+      fillGrad.addColorStop(0.36, 'rgba(220, 38, 38, 0.16)');
+      fillGrad.addColorStop(0.75, 'rgba(185, 28, 28, 0.10)');
       fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.03)');
       ctx.fillStyle = fillGrad;
+      ctx.globalAlpha = 1;
       ctx.fill();
+    }
 
-      // Delicate crimson striations + blazing scarlet fireline margin
-      for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
-        const isOuter = sIdx === maxIdx;
-        this.projectRing(p, sIdx, g, wsReal, wsEq, wsDist, wDir, tmpX, tmpY);
+    // Internal isochrone striations in Direct / True views
+    if (wIso > 0.05) {
+      for (let sIdx = 0; sIdx < maxIdx; sIdx++) {
+        this.projectMorphedRing(p, sIdx, false, pose, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
         const frac = sIdx / Math.max(1, maxIdx);
-        ctx.strokeStyle = isOuter ? '#EF4444' : frac > 0.55 ? '#DC2626' : '#B91C1C';
-        ctx.lineWidth = isOuter ? 1.2 : 0.55;
-        ctx.shadowColor = isOuter ? 'rgba(220, 38, 38, 0.85)' : 'transparent';
-        ctx.shadowBlur = isOuter ? 8 : 0;
-        ctx.globalAlpha = isOuter ? 0.95 : 0.12 + 0.26 * frac;
+        ctx.strokeStyle = frac > 0.55 ? '#DC2626' : '#B91C1C';
+        ctx.lineWidth = 0.55;
+        ctx.globalAlpha = (0.12 + 0.26 * frac) * wIso;
         ctx.stroke();
       }
-      ctx.shadowBlur = 0;
+      this.projectMorphedRing(p, maxIdx, false, pose, tmpX, tmpY);
+    }
 
-      // Highlighted petiole, midrib & lateral leaf veins inside the focused spread
+    // Outer perimeter highlight
+    this.traceSmoothClosed(tmpX, tmpY);
+    ctx.strokeStyle = wMap > 0.5 ? '#FEF3C7' : '#EF4444';
+    ctx.shadowColor = wMap > 0.5 ? 'rgba(249, 115, 22, 0.85)' : 'rgba(220, 38, 38, 0.85)';
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = wMap > 0.5 ? 1.3 : 1.2;
+    ctx.globalAlpha = 0.95;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Highlighted botanical venation & hover-only ERA5 wind arrow in Direct / True views
+    if (wIso > 0.05) {
       if (showVenation) {
-        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsDist, wDir, colorBy, 1, true);
+        this.drawFireVenationMorphed(p, maxIdx, pose, colorBy, wIso, true);
       }
-
-      // Clean ERA5 prevailing wind vector arrow shown ONLY on hover
       if (showWx) {
         const rot = wDir * p.directRot;
         const ang = (p.w.prevailing_deg * Math.PI) / 180 + rot;
         const vecLen = Math.min(g.vw, g.vh) * 0.24 * z;
-        const vx = ox + Math.sin(ang) * vecLen;
-        const vy = oy - Math.cos(ang) * vecLen;
+        const vx = pose.ax + Math.sin(ang) * vecLen;
+        const vy = pose.ay - Math.cos(ang) * vecLen;
         ctx.strokeStyle = '#38BDF8';
         ctx.fillStyle = '#38BDF8';
         ctx.lineWidth = 1.25;
-        ctx.globalAlpha = 0.78;
+        ctx.globalAlpha = 0.78 * wIso;
         ctx.beginPath();
-        ctx.moveTo(ox, oy);
+        ctx.moveTo(pose.ax, pose.ay);
         ctx.lineTo(vx, vy);
         ctx.stroke();
         const head = 6;
@@ -2022,86 +1864,11 @@ export class EmberEngine {
         ctx.closePath();
         ctx.fill();
       }
-
-      // Delicate ignition petiole pin
-      ctx.globalAlpha = 0.9;
+      ctx.globalAlpha = 0.9 * wIso;
       ctx.fillStyle = '#FEF9C3';
       ctx.beginPath();
-      ctx.arc(ox, oy, 2.3, 0, Math.PI * 2);
+      ctx.arc(pose.ax, pose.ay, 2.3, 0, Math.PI * 2);
       ctx.fill();
-    } else if (wFrp > 0.4) {
-      const bx = p.hitX;
-      const by = p.hitY;
-      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 13);
-
-      // Exact same scale (no size jump!) & identical crimson ember fill + outline as Spread
-      const maxR = this.traceCenteredSilhouette(p, maxIdx, bx, by, pxPerKm);
-      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, Math.max(10, maxR));
-      fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
-      fillGrad.addColorStop(0.4, 'rgba(220, 38, 38, 0.16)');
-      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
-      ctx.fillStyle = fillGrad;
-      ctx.fill();
-
-      ctx.strokeStyle = '#EF4444';
-      ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
-      ctx.shadowBlur = 8;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-    } else if (wWx > 0.4) {
-      const { z } = this.cam;
-      const bx = p.hitX;
-      const by = p.hitY;
-      const pxPerKm = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 12);
-      const maxR = this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
-
-      // Illuminated cyan wind streamline + arrow pushing the fire
-      const streamLen = (18 + clamp01((p.w.peak_wind_kmh - 35) / 115) * 48) * Math.sqrt(z);
-      const sx0 = bx - maxR * 0.65 - streamLen;
-      const sx1 = bx - maxR * 0.25;
-      ctx.strokeStyle = '#38BDF8';
-      ctx.fillStyle = '#38BDF8';
-      ctx.lineWidth = 1.4;
-      ctx.globalAlpha = 0.92;
-      ctx.beginPath();
-      ctx.moveTo(sx0, by);
-      ctx.lineTo(sx1, by);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(sx1 + 4, by);
-      ctx.lineTo(sx1 - 3, by - 3.5);
-      ctx.lineTo(sx1 - 3, by + 3.5);
-      ctx.closePath();
-      ctx.fill();
-
-      // Exact same no-jump crimson fire silhouette highlight as Spread & Flare
-      this.traceWindAlignedRightSilhouette(p, maxIdx, bx, by, pxPerKm);
-      const fillGrad = ctx.createRadialGradient(bx, by, 1, bx, by, Math.max(10, maxR));
-      fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
-      fillGrad.addColorStop(0.4, 'rgba(220, 38, 38, 0.16)');
-      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
-      ctx.fillStyle = fillGrad;
-      ctx.fill();
-
-      ctx.strokeStyle = '#EF4444';
-      ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
-      ctx.shadowBlur = 8;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-    } else if (wMap > 0.4) {
-      // Highlight the actual burned-area silhouette on the map (no circular pin spot)
-      this.traceMapArea(p, maxIdx, p.hitX, p.hitY, g);
-      ctx.fillStyle = 'rgba(252, 165, 165, 0.55)';
-      ctx.fill();
-      ctx.strokeStyle = '#FEF3C7';
-      ctx.shadowColor = 'rgba(249, 115, 22, 0.85)';
-      ctx.shadowBlur = 8;
-      ctx.lineWidth = 1.3;
-      ctx.globalAlpha = 1;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
     }
 
     ctx.restore();
