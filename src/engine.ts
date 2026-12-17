@@ -1464,15 +1464,15 @@ export class EmberEngine {
 
       const isoFillA = Math.min(0.018, baseVis * (0.003 + 0.004 * this.intensity) * fillDensity);
       const miniFillA = Math.min(0.09, baseVis * (0.035 + 0.03 * this.intensity));
-      const mapFillA = Math.min(0.68, baseVis * (0.32 + 0.22 * this.intensity));
-      ctx.fillStyle = wMap > 0.5 ? '#FB7185' : col;
+      const mapFillA = Math.min(0.22, baseVis * (0.09 + 0.07 * this.intensity));
+      ctx.fillStyle = col;
       ctx.globalAlpha = wIso * isoFillA + wMini * miniFillA + wMap * mapFillA;
       ctx.fill();
 
       const isoStrokeA = Math.min(0.85, baseVis * baseScale * 0.62);
       const miniStrokeA = Math.min(0.65, baseVis * baseScale * 0.72);
-      const mapStrokeA = Math.min(0.92, baseVis * (0.58 + 0.22 * this.intensity));
-      ctx.strokeStyle = wMap > 0.5 ? '#FCA5A5' : col;
+      const mapStrokeA = Math.min(0.54, baseVis * (0.3 + 0.16 * this.intensity));
+      ctx.strokeStyle = col;
       ctx.lineWidth = lerp(0.9, 0.85, wMap);
       ctx.globalAlpha = wIso * isoStrokeA + wMini * miniStrokeA + wMap * mapStrokeA;
       ctx.stroke();
@@ -1759,7 +1759,7 @@ export class EmberEngine {
     showVenation: boolean,
   ): void {
     const { ctx } = this;
-    const [wDirect, wTrue, , wWx, wMap] = w;
+    const [wDirect, wTrue, , wWx] = w;
     const wIso = wDirect + wTrue;
     const g = this.geoFor(p, swapE);
     const { fracStep } = this.stepFraction(p, progress);
@@ -1796,22 +1796,16 @@ export class EmberEngine {
       ctx.fill();
     }
 
-    // Main silhouette body fill (glides seamlessly across all 5 views)
+    // Main silhouette body fill (unified crimson ember wash across all 5 views)
     this.traceSmoothClosed(tmpX, tmpY);
-    if (wMap > 0.5) {
-      ctx.fillStyle = 'rgba(252, 165, 165, 0.55)';
-      ctx.globalAlpha = 1;
-      ctx.fill();
-    } else {
-      const fillGrad = ctx.createRadialGradient(pose.ax, pose.ay, 1, pose.ax, pose.ay, Math.max(12, maxR));
-      fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.22)');
-      fillGrad.addColorStop(0.36, 'rgba(220, 38, 38, 0.16)');
-      fillGrad.addColorStop(0.75, 'rgba(185, 28, 28, 0.10)');
-      fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.03)');
-      ctx.fillStyle = fillGrad;
-      ctx.globalAlpha = 1;
-      ctx.fill();
-    }
+    const fillGrad = ctx.createRadialGradient(pose.ax, pose.ay, 1, pose.ax, pose.ay, Math.max(12, maxR));
+    fillGrad.addColorStop(0, 'rgba(249, 115, 22, 0.24)');
+    fillGrad.addColorStop(0.36, 'rgba(220, 38, 38, 0.18)');
+    fillGrad.addColorStop(0.75, 'rgba(185, 28, 28, 0.11)');
+    fillGrad.addColorStop(1, 'rgba(127, 29, 29, 0.04)');
+    ctx.fillStyle = fillGrad;
+    ctx.globalAlpha = 1;
+    ctx.fill();
 
     // Internal isochrone striations in Direct / True views
     if (wIso > 0.05) {
@@ -1827,12 +1821,12 @@ export class EmberEngine {
       this.projectMorphedRing(p, maxIdx, false, pose, tmpX, tmpY);
     }
 
-    // Outer perimeter highlight
+    // Outer perimeter highlight (unified scarlet across all 5 views)
     this.traceSmoothClosed(tmpX, tmpY);
-    ctx.strokeStyle = wMap > 0.5 ? '#FEF3C7' : '#EF4444';
-    ctx.shadowColor = wMap > 0.5 ? 'rgba(249, 115, 22, 0.85)' : 'rgba(220, 38, 38, 0.85)';
+    ctx.strokeStyle = '#EF4444';
+    ctx.shadowColor = 'rgba(220, 38, 38, 0.85)';
     ctx.shadowBlur = 8;
-    ctx.lineWidth = wMap > 0.5 ? 1.3 : 1.2;
+    ctx.lineWidth = 1.2;
     ctx.globalAlpha = 0.95;
     ctx.stroke();
     ctx.shadowBlur = 0;
