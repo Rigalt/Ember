@@ -86,9 +86,9 @@ const VIEW_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ value: ViewMode; label: string }>;
 
 const SCALE_OPTIONS = [
-  { value: 'equal', label: 'Equal area' },
-  { value: 'distance', label: 'Equal distance' },
-  { value: 'real', label: 'Real km' },
+  { value: 'real', label: 'Actual' },
+  { value: 'equal', label: 'Area' },
+  { value: 'distance', label: 'Distance' },
 ] as const satisfies ReadonlyArray<{ value: ScaleMode; label: string }>;
 
 const LEGEND = [
