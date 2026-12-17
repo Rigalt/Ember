@@ -104,6 +104,7 @@ export type ViewMode = 'direct' | 'true' | 'frp' | 'weather' | 'map';
 export type LayoutMode = 'unified' | 'split';
 export type SplitKey = 'region' | 'regime' | 'biome' | 'severity' | 'era' | 'weather';
 export type ScaleMode = 'equal' | 'distance' | 'real';
+export type DirectionBasis = 'wind' | 'endpoint' | 'initial';
 export type ColorMetric = 'frp' | 'severity' | 'weather';
 export type RegionFilter = 'all' | 'WUS' | 'CAN' | 'AUS' | 'MED' | 'OTHER';
 
@@ -120,6 +121,7 @@ export interface ViewState {
   layout: LayoutMode;
   splitBy: SplitKey;
   scale: ScaleMode;
+  directionBy: DirectionBasis;
   colorBy: ColorMetric;
   filters: FilterState;
   /** Normalized progression scrub (0..1.0): shows isochrones up to this fraction of each fire's spread */

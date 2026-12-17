@@ -6,6 +6,7 @@ import {
   REGION_LABELS,
   SEVERITY_TIERS,
   isWildfire,
+  type DirectionBasis,
   type DriverRegime,
   type FilterState,
   type LayoutMode,
@@ -90,6 +91,12 @@ const SCALE_OPTIONS = [
   { value: 'equal', label: 'Area' },
   { value: 'distance', label: 'Distance' },
 ] as const satisfies ReadonlyArray<{ value: ScaleMode; label: string }>;
+
+const DIRECTION_OPTIONS = [
+  { value: 'wind', label: 'Wind' },
+  { value: 'endpoint', label: 'End point' },
+  { value: 'initial', label: 'Initial' },
+] as const satisfies ReadonlyArray<{ value: DirectionBasis; label: string }>;
 
 const LEGEND = [
   { color: FRP_COLORS.low, label: 'Low' },
@@ -195,6 +202,7 @@ export default function App() {
   const [layout, setLayout] = useState<LayoutMode>('unified');
   const [splitBy, setSplitBy] = useState<SplitKey>('regime');
   const [scale, setScale] = useState<ScaleMode>('real');
+  const [directionBy, setDirectionBy] = useState<DirectionBasis>('endpoint');
   const [region, setRegion] = useState<RegionFilter>('all');
   const [regime, setRegime] = useState<DriverRegime | 'all'>('all');
   const [yearMin, setYearMin] = useState(MIN_YEAR);
@@ -262,7 +270,7 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setData(data);
-    engineRef.current?.setView({ mode, layout, splitBy, scale, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
+    engineRef.current?.setView({ mode, layout, splitBy, scale, directionBy, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
     // First load: start the smooth chronological timelapse straight away (like Vortex)
     if (data.length > 0 && !autoPlayedRef.current) {
       autoPlayedRef.current = true;
@@ -274,8 +282,8 @@ export default function App() {
   }, [data]);
 
   useEffect(() => {
-    engineRef.current?.setView({ mode, layout, splitBy, scale, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
-  }, [mode, layout, splitBy, scale, filters, progress]);
+    engineRef.current?.setView({ mode, layout, splitBy, scale, directionBy, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
+  }, [mode, layout, splitBy, scale, directionBy, filters, progress]);
 
   useEffect(() => {
     engineRef.current?.setIntensity(intensity);
@@ -519,15 +527,29 @@ export default function App() {
         <div className="space-y-5">
           <Section title="Analytical View">
             <Segmented label="View" value={mode} options={VIEW_OPTIONS} onChange={setMode} />
-            <div className={`space-y-1 transition-opacity ${mode === 'map' ? 'opacity-40' : ''}`}>
-              <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
-                Spread Scale
-              </span>
-              <Segmented label="Spread scale" value={scale} options={SCALE_OPTIONS} onChange={setScale} />
+            <div className="grid grid-cols-1 gap-2">
+              <div className={`space-y-1 transition-opacity ${mode === 'map' ? 'opacity-40' : ''}`}>
+                <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
+                  Spread Scale
+                </span>
+                <Segmented label="Spread scale" value={scale} options={SCALE_OPTIONS} onChange={setScale} />
+              </div>
+              <div className={`space-y-1 transition-opacity ${mode !== 'direct' && mode !== 'frp' ? 'opacity-40' : ''}`}>
+                <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
+                  Shape Direction
+                </span>
+                <Segmented label="Shape direction" value={directionBy} options={DIRECTION_OPTIONS} onChange={setDirectionBy} />
+              </div>
             </div>
             <p className="text-[10px] leading-snug text-slate-500">
               {mode === 'direct'
-                ? `All fires aligned along a common spread direction (wind vector shown on hover) · ${
+                ? `${
+                    directionBy === 'wind'
+                      ? 'Aligned to prevailing ERA5 wind upward'
+                      : directionBy === 'initial'
+                        ? 'Aligned to each fire’s initial spread heading upward'
+                        : 'Aligned to each fire’s final start-to-end point upward'
+                  } (wind arrow on hover) · ${
                     scale === 'real'
                       ? 'true kilometres from ignition.'
                       : scale === 'distance'

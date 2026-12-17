@@ -172,14 +172,18 @@ interface Prepared {
   pgrp: number;
   /** Equal-area normalization factor so final radius matches canonical radius 1.0 */
   eqScale: number;
-  /** Equal-distance normalization factor: 1 / (start-to-end reach along prevailing spread direction in km) */
+  /** Equal-distance normalization factors along end-point, prevailing wind, and initial heading */
   distScale: number;
+  distScaleWind: number;
+  distScaleInit: number;
   /** Maximum radius in km of the final isochrone */
   maxR: number;
   /** Rotation angle (rad) to align actual start-to-end spread direction due North (up) */
   directRot: number;
   /** Rotation angle (rad) to align prevailing wind direction due North (up) */
   windRot: number;
+  /** Rotation angle (rad) to align initial spread heading (step 0) due North (up) */
+  initRot: number;
   /** Peak FRP step index */
   peakStepIdx: number;
   /** Map unwrapped lon relative to MAP_CENTER_LON */
@@ -252,6 +256,8 @@ export class EmberEngine {
   private modeTween = new Tween([1, 0, 0, 0, 0], TRANSITION_MS);
   /** [real, equal, distance] weights */
   private scaleTween = new Tween([1, 0, 0], TRANSITION_MS);
+  /** [wind, endpoint, initial] direction basis weights */
+  private dirTween = new Tween([0, 1, 0], TRANSITION_MS);
   private splitTween = new Tween([0], TRANSITION_MS);
   private swapTween = new Tween([0], TRANSITION_MS);
   private swapActive = false;
@@ -428,6 +434,16 @@ export class EmberEngine {
     if (!prev || prev.scale !== next.scale) {
       this.scaleTween.retarget(
         [next.scale === 'real' ? 1 : 0, next.scale === 'equal' ? 1 : 0, next.scale === 'distance' ? 1 : 0],
+        now,
+      );
+    }
+    if (!prev || prev.directionBy !== next.directionBy) {
+      this.dirTween.retarget(
+        [
+          next.directionBy === 'wind' ? 1 : 0,
+          next.directionBy === 'endpoint' ? 1 : 0,
+          next.directionBy === 'initial' ? 1 : 0,
+        ],
         now,
       );
     }
@@ -646,17 +662,23 @@ export class EmberEngine {
       }
     }
 
-    // Actual start-to-end spread direction (angle of the final midrib apex clockwise from North)
-    const directAng = Math.atan2(midX[nSteps], -midY[nSteps]);
-    const directRot = -directAng;
+    // Helper: reach (km) from ignition to final perimeter along any bearing angle (rad clockwise from North)
+    const reachAlong = (ang: number): number => {
+      const sf = (((ang / (Math.PI * 2)) % 1) + 1) % 1;
+      const a0 = Math.floor(sf * N_ANGLES) % N_ANGLES;
+      const a1 = (a0 + 1) % N_ANGLES;
+      const af = sf * N_ANGLES - Math.floor(sf * N_ANGLES);
+      return lerp(lastR[a0], lastR[a1], af);
+    };
 
-    // Exact start-to-end reach (km) from ignition (0,0) along the fire's actual spread direction
-    const sectorF = (((directAng / (Math.PI * 2)) % 1) + 1) % 1;
-    const a0 = Math.floor(sectorF * N_ANGLES) % N_ANGLES;
-    const a1 = (a0 + 1) % N_ANGLES;
-    const aFrac = sectorF * N_ANGLES - Math.floor(sectorF * N_ANGLES);
-    const headReachKm = lerp(lastR[a0], lastR[a1], aFrac);
-    const distScale = 1 / Math.max(0.5, headReachKm);
+    // Three alignment angles: end-point (midrib apex), prevailing wind, and initial spread heading (step 0)
+    const directAng = Math.atan2(midX[nSteps], -midY[nSteps]);
+    const windAng = (w.prevailing_deg * Math.PI) / 180;
+    const initAng = stepAngles[0];
+
+    const distScale = 1 / Math.max(0.5, reachAlong(directAng));
+    const distScaleWind = 1 / Math.max(0.5, reachAlong(windAng));
+    const distScaleInit = 1 / Math.max(0.5, reachAlong(initAng));
 
     return {
       w,
@@ -665,9 +687,12 @@ export class EmberEngine {
       pgrp: 0,
       eqScale,
       distScale,
+      distScaleWind,
+      distScaleInit,
       maxR,
-      directRot,
-      windRot: -(w.prevailing_deg * Math.PI) / 180,
+      directRot: -directAng,
+      windRot: -windAng,
+      initRot: -initAng,
       peakStepIdx,
       mlon,
       mlat: w.lat,
@@ -872,9 +897,10 @@ export class EmberEngine {
     }
   }
 
-  private computeGeos(now: number): { w: number[]; s: number; ws: number[] } {
+  private computeGeos(now: number): { w: number[]; s: number; ws: number[]; wd: number[] } {
     const w = this.modeTween.value(now);
     const ws = this.scaleTween.value(now);
+    const wd = this.dirTween.value(now);
     const s = this.splitTween.value(now)[0];
     const { right, top, bottom } = this.insets;
     const left = this.insets.left + this.shift;
@@ -886,7 +912,7 @@ export class EmberEngine {
       this.prevSnap.grid = this.fillLayout(this.prevSnap.n, s, this.prevSnap.geos);
       if (this.swapTween.value(now)[0] >= 0.999) this.swapActive = false;
     }
-    return { w, s, ws };
+    return { w, s, ws, wd };
   }
 
   private fillLayout(n: number, s: number, geos: Geo[]): { cols: number; rows: number } {
@@ -955,7 +981,7 @@ export class EmberEngine {
 
   private draw(now: number): void {
     const { ctx, W, H, dpr } = this;
-    const { w, s, ws } = this.computeGeos(now);
+    const { w, s, ws, wd } = this.computeGeos(now);
     const [wDirect, wTrue, wFrp, wWx, wMap] = w;
     const wIso = wDirect + wTrue;
     const wDir = wIso > 0.001 ? wDirect / wIso : 0;
@@ -990,7 +1016,7 @@ export class EmberEngine {
 
     // Guides / axes per view
     if (wMap * ax > 0.01) this.drawLand(wMap * ax, s);
-    if (wIso * ax > 0.01) this.drawIsochroneGuides(wIso * ax, wsReal, wsDist, wDir, s);
+    if (wIso * ax > 0.01) this.drawIsochroneGuides(wIso * ax, wsReal, wsDist, wDir, wd, s);
     if (wFrp * ax > 0.01) this.drawFrpAxes(wFrp * ax, s);
     if (wWx * ax > 0.01) this.drawWeatherAxes(wWx * ax, s);
 
@@ -1033,7 +1059,7 @@ export class EmberEngine {
         ctx.save();
         clipTo(h);
       }
-      this.drawUnifiedLayer(h, w, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
+      this.drawUnifiedLayer(h, w, wsReal, wsEq, wsDist, wd, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
       if (clipSplit) ctx.restore();
     }
 
@@ -1043,7 +1069,7 @@ export class EmberEngine {
         ctx.save();
         clipTo(focusFire.grp);
       }
-      this.drawFocusedFire(focusFire, w, wsReal, wsEq, wsDist, wDir, swapE, colorBy, progress, showWx, showVenation);
+      this.drawFocusedFire(focusFire, w, wsReal, wsEq, wsDist, wd, wDir, swapE, colorBy, progress, showWx, showVenation);
       if (clipSplit) ctx.restore();
     }
 
@@ -1074,7 +1100,7 @@ export class EmberEngine {
 
   // ---------- Views 1 & 2: Direct (Spread-Aligned) & True (Geographic) ----------
 
-  private drawIsochroneGuides(alpha: number, wsReal: number, wsDist: number, wDir: number, s: number): void {
+  private drawIsochroneGuides(alpha: number, wsReal: number, wsDist: number, wDir: number, wd: number[], s: number): void {
     const { ctx } = this;
     const { z, tx, ty } = this.cam;
     ctx.save();
@@ -1157,10 +1183,12 @@ export class EmberEngine {
       ctx.globalAlpha = a * 0.65;
       ctx.fillStyle = wDir > 0.5 ? '#FDBA74' : '#94A3B8';
       if (wDir > 0.5) {
-        ctx.fillText('▲ SPREAD DIRECTION', ox, topLabelY);
+        const topLabel = wd[0] >= 0.5 ? '▲ WIND DIRECTION' : wd[2] >= 0.5 ? '▲ INITIAL HEADING' : '▲ END POINT';
+        const botLabel = wd[0] >= 0.5 ? 'UPWIND' : 'BACKING';
+        ctx.fillText(topLabel, ox, topLabelY);
         ctx.fillStyle = '#64748B';
         ctx.globalAlpha = a * 0.5;
-        ctx.fillText('BACKING', ox, botLabelY);
+        ctx.fillText(botLabel, ox, botLabelY);
       } else {
         ctx.fillText('N', ox, topLabelY);
         ctx.fillText('S', ox, botLabelY);
@@ -1212,6 +1240,26 @@ export class EmberEngine {
     ctx.closePath();
   }
 
+  /** Shortest-arc blended rotation for the active Direction basis ([wind, endpoint, initial]). */
+  private activeDirectionRot(p: Prepared, wd: number[]): number {
+    const rots = [p.windRot, p.directRot, p.initRot];
+    let rRef = 0;
+    let hasRef = false;
+    for (let i = 0; i < 3; i++) {
+      if (wd[i] > 1e-4) {
+        rRef = rots[i];
+        hasRef = true;
+        break;
+      }
+    }
+    if (!hasRef) return p.directRot;
+    let delta = 0;
+    for (let i = 0; i < 3; i++) {
+      if (wd[i] > 1e-4) delta += wd[i] * wrapAngle(rots[i] - rRef);
+    }
+    return rRef + delta;
+  }
+
   /** Computes the smoothly morphed screen pose (position, centroid offset, scale, shortest-arc rotation) across all 5 views. */
   private computeMorphPose(
     p: Prepared,
@@ -1221,10 +1269,13 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
+    wd: number[],
   ): MorphPose {
     const [wDirect, wTrue, wFrp, wWx, wMap] = w;
     const wIso = wDirect + wTrue;
     const { z, tx, ty } = this.cam;
+    const dirRot = this.activeDirectionRot(p, wd);
+    const activeDistScale = wd[0] * p.distScaleWind + wd[1] * p.distScale + wd[2] * p.distScaleInit;
 
     // 1. Anchor (ax, ay)
     let ax = 0;
@@ -1257,17 +1308,17 @@ export class EmberEngine {
     let scaleX = 0;
     let scaleY = 0;
     if (wIso > 1e-4) {
-      const pxIso = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale)) * z;
+      const pxIso = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * activeDistScale)) * z;
       scaleX += wIso * pxIso;
       scaleY += wIso * pxIso;
     }
     if (wFrp > 1e-4) {
-      const pxFrp = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 13);
+      const pxFrp = this.miniPxPerKm(p, wsReal, wsEq, wsDist, activeDistScale, 13);
       scaleX += wFrp * pxFrp;
       scaleY += wFrp * pxFrp;
     }
     if (wWx > 1e-4) {
-      const pxWx = this.miniPxPerKm(p, wsReal, wsEq, wsDist, 12);
+      const pxWx = this.miniPxPerKm(p, wsReal, wsEq, wsDist, activeDistScale, 12);
       scaleX += wWx * pxWx;
       scaleY += wWx * pxWx;
     }
@@ -1283,7 +1334,7 @@ export class EmberEngine {
     }
 
     // 4. Shortest-arc blended rotation using first active mode as stable reference
-    const rots = [p.directRot, 0, p.directRot, p.windRot + Math.PI / 2, 0];
+    const rots = [dirRot, 0, dirRot, p.windRot + Math.PI / 2, 0];
     let rRef = 0;
     let hasRef = false;
     for (let i = 0; i < 5; i++) {
@@ -1403,6 +1454,7 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
+    wd: number[],
     swapE: number,
     colorBy: ColorMetric,
     progress: number,
@@ -1430,7 +1482,7 @@ export class EmberEngine {
       if (fracStep < 0) continue;
 
       const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-      const pose = this.computeMorphPose(p, maxIdx, g, w, wsReal, wsEq, wsDist);
+      const pose = this.computeMorphPose(p, maxIdx, g, w, wsReal, wsEq, wsDist, wd);
       const maxR = this.projectMorphedRing(p, fracStep, growing || this.intro < 1, pose, p.polyX, p.polyY);
 
       p.hitX = pose.ax;
@@ -1587,12 +1639,12 @@ export class EmberEngine {
   }
 
   /** Computes px-per-km scale for miniature fire silhouettes in Flare & Wind views honoring Spread Scale. */
-  private miniPxPerKm(p: Prepared, wsReal: number, wsEq: number, wsDist: number, baseSizePx: number): number {
+  private miniPxPerKm(p: Prepared, wsReal: number, wsEq: number, wsDist: number, activeDistScale: number, baseSizePx: number): number {
     const { z } = this.cam;
     const sz = baseSizePx * Math.sqrt(z);
-    // Equal area: canonical equal footprint area; Equal distance: fixed head-fire reach; Real km: true km proportion
+    // Equal area: canonical equal footprint area; Equal distance: fixed reach along active direction; Real km: true km proportion
     const realPxPerKm = (sz * 1.65) / this.reach90;
-    return wsReal * realPxPerKm + wsEq * (sz * p.eqScale) + wsDist * (sz * 1.45 * p.distScale);
+    return wsReal * realPxPerKm + wsEq * (sz * p.eqScale) + wsDist * (sz * 1.45 * activeDistScale);
   }
 
   // ---------- View 4: Wind (Visual Wind Tunnel — Real Fire Silhouettes + Wind Streamlines) ----------
@@ -1751,6 +1803,7 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
+    wd: number[],
     wDir: number,
     swapE: number,
     colorBy: ColorMetric,
@@ -1769,7 +1822,7 @@ export class EmberEngine {
     const { z } = this.cam;
     const tmpX = new Float32Array(N_ANGLES);
     const tmpY = new Float32Array(N_ANGLES);
-    const pose = this.computeMorphPose(p, maxIdx, g, w, wsReal, wsEq, wsDist);
+    const pose = this.computeMorphPose(p, maxIdx, g, w, wsReal, wsEq, wsDist, wd);
     const maxR = this.projectMorphedRing(p, maxIdx, false, pose, tmpX, tmpY);
 
     ctx.save();
@@ -1837,7 +1890,7 @@ export class EmberEngine {
         this.drawFireVenationMorphed(p, maxIdx, pose, colorBy, wIso, true);
       }
       if (showWx) {
-        const rot = wDir * p.directRot;
+        const rot = wDir * this.activeDirectionRot(p, wd);
         const ang = (p.w.prevailing_deg * Math.PI) / 180 + rot;
         const vecLen = Math.min(g.vw, g.vh) * 0.24 * z;
         const vx = pose.ax + Math.sin(ang) * vecLen;
