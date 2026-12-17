@@ -13,7 +13,7 @@ const BG = '#08090C';
 const TRANSITION_MS = 780;
 const MAP_CENTER_LON = -10;
 const RING_KM = [10, 25, 50] as const;
-const MODES: readonly ViewMode[] = ['isochrone', 'frp', 'envelope', 'weather', 'map'];
+const MODES: readonly ViewMode[] = ['direct', 'true', 'frp', 'weather', 'map'];
 const MIN_ZOOM = 0.45;
 const MAX_ZOOM = 24;
 const MAX_PANELS = 6;
@@ -176,7 +176,9 @@ interface Prepared {
   distScale: number;
   /** Maximum radius in km of the final isochrone */
   maxR: number;
-  /** Rotation angle (rad) to align prevailing spread bearing due North (up) */
+  /** Rotation angle (rad) to align actual start-to-end spread direction due North (up) */
+  directRot: number;
+  /** Rotation angle (rad) to align prevailing wind direction due North (up) */
   windRot: number;
   /** Peak FRP step index */
   peakStepIdx: number;
@@ -233,8 +235,6 @@ export class EmberEngine {
   private modeTween = new Tween([1, 0, 0, 0, 0], TRANSITION_MS);
   /** [real, equal, distance] weights */
   private scaleTween = new Tween([0, 1, 0], TRANSITION_MS);
-  /** 1 = wind-aligned (head-fire up, default), 0 = true geographic bearing */
-  private alignTween = new Tween([1], TRANSITION_MS);
   private splitTween = new Tween([0], TRANSITION_MS);
   private swapTween = new Tween([0], TRANSITION_MS);
   private swapActive = false;
@@ -414,9 +414,6 @@ export class EmberEngine {
         now,
       );
     }
-    if (!prev || prev.align !== next.align) {
-      this.alignTween.retarget([next.align === 'wind' ? 1 : 0], now);
-    }
     this.wantLayout = { split: next.layout === 'split', key: next.splitBy };
     this.reconcileLayout(now);
     if (prev && (prev.mode !== next.mode || prev.layout !== next.layout || prev.splitBy !== next.splitBy)) {
@@ -528,14 +525,6 @@ export class EmberEngine {
     const eqRadiusKm = Math.sqrt(Math.max(1, w.area_ha / 100) / Math.PI);
     const eqScale = 1 / Math.max(0.4, eqRadiusKm);
 
-    // Exact start-to-end reach (km) from ignition (0,0) along prevailing spread direction
-    const sectorF = (((w.prevailing_deg / 360) % 1) + 1) % 1;
-    const a0 = Math.floor(sectorF * N_ANGLES) % N_ANGLES;
-    const a1 = (a0 + 1) % N_ANGLES;
-    const aFrac = sectorF * N_ANGLES - Math.floor(sectorF * N_ANGLES);
-    const headReachKm = lerp(lastR[a0], lastR[a1], aFrac);
-    const distScale = 1 / Math.max(0.5, headReachKm);
-
     let peakStepIdx = 0;
     let bestFrp = -1;
     for (let i = 0; i < nSteps; i++) {
@@ -640,6 +629,18 @@ export class EmberEngine {
       }
     }
 
+    // Actual start-to-end spread direction (angle of the final midrib apex clockwise from North)
+    const directAng = Math.atan2(midX[nSteps], -midY[nSteps]);
+    const directRot = -directAng;
+
+    // Exact start-to-end reach (km) from ignition (0,0) along the fire's actual spread direction
+    const sectorF = (((directAng / (Math.PI * 2)) % 1) + 1) % 1;
+    const a0 = Math.floor(sectorF * N_ANGLES) % N_ANGLES;
+    const a1 = (a0 + 1) % N_ANGLES;
+    const aFrac = sectorF * N_ANGLES - Math.floor(sectorF * N_ANGLES);
+    const headReachKm = lerp(lastR[a0], lastR[a1], aFrac);
+    const distScale = 1 / Math.max(0.5, headReachKm);
+
     return {
       w,
       nSteps,
@@ -648,6 +649,7 @@ export class EmberEngine {
       eqScale,
       distScale,
       maxR,
+      directRot,
       windRot: -(w.prevailing_deg * Math.PI) / 180,
       peakStepIdx,
       mlon,
@@ -853,10 +855,9 @@ export class EmberEngine {
     }
   }
 
-  private computeGeos(now: number): { w: number[]; s: number; ws: number[]; wAlign: number } {
+  private computeGeos(now: number): { w: number[]; s: number; ws: number[] } {
     const w = this.modeTween.value(now);
     const ws = this.scaleTween.value(now);
-    const wAlign = this.alignTween.value(now)[0];
     const s = this.splitTween.value(now)[0];
     const { right, top, bottom } = this.insets;
     const left = this.insets.left + this.shift;
@@ -868,7 +869,7 @@ export class EmberEngine {
       this.prevSnap.grid = this.fillLayout(this.prevSnap.n, s, this.prevSnap.geos);
       if (this.swapTween.value(now)[0] >= 0.999) this.swapActive = false;
     }
-    return { w, s, ws, wAlign };
+    return { w, s, ws };
   }
 
   private fillLayout(n: number, s: number, geos: Geo[]): { cols: number; rows: number } {
@@ -937,10 +938,11 @@ export class EmberEngine {
 
   private draw(now: number): void {
     const { ctx, W, H, dpr } = this;
-    const { w, s, ws, wAlign } = this.computeGeos(now);
-    const [wIso, wFrp, wEnv, wWx, wMap] = w;
+    const { w, s, ws } = this.computeGeos(now);
+    const [wDirect, wTrue, wFrp, wWx, wMap] = w;
+    const wIso = wDirect + wTrue;
+    const wDir = wIso > 0.001 ? wDirect / wIso : 0;
     const [wsReal, wsEq, wsDist] = ws;
-    const wsWind = wAlign;
     const swapE = this.swapActive ? this.swapTween.value(now)[0] : 1;
     const ax = swapE;
     const colorBy = this.view?.colorBy ?? 'frp';
@@ -971,9 +973,8 @@ export class EmberEngine {
 
     // Guides / axes per view
     if (wMap * ax > 0.01) this.drawLand(wMap * ax, s);
-    if (wIso * ax > 0.01) this.drawIsochroneGuides(wIso * ax, wsReal, wsDist, wsWind, s, showWx);
+    if (wIso * ax > 0.01) this.drawIsochroneGuides(wIso * ax, wsReal, wsDist, wDir, s);
     if (wFrp * ax > 0.01) this.drawFrpAxes(wFrp * ax, s);
-    if (wEnv * ax > 0.01) this.drawEnvelopeAxes(wEnv * ax, wsReal, s);
     if (wWx * ax > 0.01) this.drawWeatherAxes(wWx * ax, s);
 
     if (s > 0.005) {
@@ -986,7 +987,7 @@ export class EmberEngine {
 
     // Determine dominant view for hit testing
     const activeMode: ViewMode =
-      wIso >= 0.5 ? 'isochrone' : wFrp >= 0.5 ? 'frp' : wEnv >= 0.5 ? 'envelope' : wWx >= 0.5 ? 'weather' : 'map';
+      wDirect >= 0.5 ? 'direct' : wTrue >= 0.5 ? 'true' : wFrp >= 0.5 ? 'frp' : wWx >= 0.5 ? 'weather' : 'map';
 
     // Clip per split panel when split is settled
     const clipSplit = s > 0.02 && !this.swapActive;
@@ -1016,9 +1017,8 @@ export class EmberEngine {
         clipTo(h);
       }
       if (wIso > 0.01)
-        this.drawIsochroneLayer(h, wIso, wsReal, wsEq, wsDist, wsWind, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
+        this.drawIsochroneLayer(h, wIso, wsReal, wsEq, wsDist, wDir, swapE, colorBy, progress, dimMul, baseScale, showVenation, focusFire);
       if (wFrp > 0.01) this.drawFrpLayer(h, wFrp, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, focusFire);
-      if (wEnv > 0.01) this.drawEnvelopeLayer(h, wEnv, wsReal, swapE, colorBy, progress, dimMul, baseScale, showWx, focusFire);
       if (wWx > 0.01) this.drawWeatherLayer(h, wWx, wsReal, wsEq, wsDist, swapE, colorBy, progress, dimMul, baseScale, focusFire);
       if (wMap > 0.01) this.drawMapLayer(h, wMap, swapE, colorBy, progress, dimMul, baseScale, focusFire);
       if (clipSplit) ctx.restore();
@@ -1030,7 +1030,7 @@ export class EmberEngine {
         ctx.save();
         clipTo(focusFire.grp);
       }
-      this.drawFocusedFire(focusFire, w, wsReal, wsEq, wsDist, wsWind, swapE, colorBy, progress, showWx, showVenation);
+      this.drawFocusedFire(focusFire, w, wsReal, wsEq, wsDist, wDir, swapE, colorBy, progress, showWx, showVenation);
       if (clipSplit) ctx.restore();
     }
 
@@ -1059,9 +1059,9 @@ export class EmberEngine {
       : this.geos[p.grp];
   }
 
-  // ---------- View 1: Isochrone Expansion (Origin-Pinned) ----------
+  // ---------- Views 1 & 2: Direct (Spread-Aligned) & True (Geographic) ----------
 
-  private drawIsochroneGuides(alpha: number, wsReal: number, wsDist: number, wsWind: number, s: number, showWx: boolean): void {
+  private drawIsochroneGuides(alpha: number, wsReal: number, wsDist: number, wDir: number, s: number): void {
     const { ctx } = this;
     const { z, tx, ty } = this.cam;
     ctx.save();
@@ -1116,7 +1116,7 @@ export class EmberEngine {
         ctx.stroke();
       }
 
-      // Fixed-distance reference ring + downwind end-point anchor (in Equal distance mode)
+      // Fixed-distance reference ring + spread apex anchor (in Equal distance mode)
       if (wsDist > 0.02) {
         const r = g.rDist * z;
         ctx.setLineDash([2, 8]);
@@ -1126,7 +1126,7 @@ export class EmberEngine {
         ctx.arc(ox, oy, r, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
-        if (wsWind > 0.5) {
+        if (wDir > 0.5) {
           ctx.globalAlpha = a * wsDist * 0.85;
           ctx.fillStyle = '#FEF3C7';
           ctx.beginPath();
@@ -1135,38 +1135,21 @@ export class EmberEngine {
         }
       }
 
-      // Cardinal or Wind-aligned axis labels
+      // Cardinal or Direct spread-aligned axis labels (wind shown ONLY on hover)
       ctx.setLineDash([]);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.globalAlpha = a * 0.55;
-      ctx.fillStyle = wsWind > 0.5 ? '#FDBA74' : '#94A3B8';
-      if (wsWind > 0.5) {
-        ctx.fillText('▲ HEAD-FIRE (DOWNWIND)', ox, oy - crossR - 12);
+      ctx.fillStyle = wDir > 0.5 ? '#FDBA74' : '#94A3B8';
+      if (wDir > 0.5) {
+        ctx.fillText('▲ SPREAD DIRECTION', ox, oy - crossR - 12);
         ctx.fillStyle = '#64748B';
-        ctx.fillText('BACKING FIRE (UPWIND)', ox, oy + crossR + 12);
+        ctx.fillText('BACKING', ox, oy + crossR + 12);
       } else {
         ctx.fillText('N', ox, oy - crossR - 10);
         ctx.fillText('S', ox, oy + crossR + 10);
         ctx.fillText('E', ox + crossR + 12, oy);
         ctx.fillText('W', ox - crossR - 12, oy);
-      }
-
-      // ERA5 Wind Vector Rose overlay (subtle needles radiating from ignition)
-      if (showWx) {
-        ctx.lineWidth = 1;
-        for (const p of this.fires) {
-          if (p.grp !== h || p.alpha < 0.05) continue;
-          const rot = wsWind * p.windRot;
-          const ang = (p.w.prevailing_deg * Math.PI) / 180 + rot;
-          const len = (18 + (p.w.peak_wind_kmh / 150) * Math.min(g.vw, g.vh) * 0.22) * z;
-          ctx.globalAlpha = a * p.alpha * 0.14;
-          ctx.strokeStyle = metricColor('weather', p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-          ctx.beginPath();
-          ctx.moveTo(ox, oy);
-          ctx.lineTo(ox + Math.sin(ang) * len, oy - Math.cos(ang) * len);
-          ctx.stroke();
-        }
       }
 
       // Pinned ignition origin core with subtle living-ember breathing pulse
@@ -1221,7 +1204,7 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
-    wsWind: number,
+    wDir: number,
     outX: Float32Array,
     outY: Float32Array,
   ): void {
@@ -1229,7 +1212,7 @@ export class EmberEngine {
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
     const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale);
-    const rot = wsWind * p.windRot;
+    const rot = wDir * p.directRot;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
     const i0 = Math.min(p.nSteps - 1, Math.max(0, Math.floor(fracStep)));
@@ -1258,7 +1241,7 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
-    wsWind: number,
+    wDir: number,
     outX: Float32Array,
     outY: Float32Array,
   ): void {
@@ -1266,7 +1249,7 @@ export class EmberEngine {
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
     const pxPerKm = wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale);
-    const rot = wsWind * p.windRot;
+    const rot = wDir * p.directRot;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
     const radii = p.w.steps[stepIdx].radii_km;
@@ -1290,13 +1273,13 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
-    wsWind: number,
+    wDir: number,
   ): [number, number] {
     const { z, tx, ty } = this.cam;
     const ox = g.cx * z + tx;
     const oy = g.cy * z + ty;
     const pxPerKm = (wsReal * g.kKm + wsEq * (g.rEq * p.eqScale) + wsDist * (g.rDist * p.distScale)) * z;
-    const rot = wsWind * p.windRot;
+    const rot = wDir * p.directRot;
     const cosR = Math.cos(rot);
     const sinR = Math.sin(rot);
     const rx = kx * cosR - ky * sinR;
@@ -1603,151 +1586,6 @@ export class EmberEngine {
       ctx.strokeStyle = col;
       ctx.lineWidth = 0.9;
       ctx.globalAlpha = Math.min(0.65, baseA * baseScale * 0.72);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  // ---------- View 3: Pulse (Life of a Fire — 0% to 100% Growth Curves, 100% Hoverable) ----------
-
-  private drawEnvelopeAxes(alpha: number, wsReal: number, s: number): void {
-    const { ctx } = this;
-    const { z, tx, ty } = this.cam;
-    ctx.save();
-    ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
-
-    for (let h = 0; h < this.nGroups; h++) {
-      const a = h === 0 ? alpha : alpha * s;
-      if (a < 0.005) continue;
-      const g = this.geos[h];
-      const x0 = g.px0 * z + tx;
-      const x1 = g.px1 * z + tx;
-      const yTop = (g.py0 + 16) * z + ty;
-      const yBot = (g.py1 - 6) * z + ty;
-
-      // Clean bottom baseline & subtle 50% / 100% guides
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = a;
-      ctx.beginPath();
-      ctx.moveTo(x0, yBot);
-      ctx.lineTo(x1, yBot);
-      ctx.stroke();
-
-      ctx.setLineDash([2, 8]);
-      ctx.strokeStyle = '#94A3B8';
-      for (const [frac, lbl] of [
-        [0.5, '50% OF FINAL SIZE'],
-        [1.0, '100% · FULLY BURNED'],
-      ] as const) {
-        const gy = lerp(yBot, yTop, frac);
-        ctx.globalAlpha = a * 0.14;
-        ctx.beginPath();
-        ctx.moveTo(x0, gy);
-        ctx.lineTo(x1, gy);
-        ctx.stroke();
-        ctx.globalAlpha = a * 0.52;
-        ctx.fillStyle = '#94A3B8';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(lbl, x0 + 4, gy - 4);
-      }
-      ctx.setLineDash([]);
-
-      // Time axis labels along bottom
-      const ticks = wsReal > 0.5 ? ['DAY 0', '15 DAYS', '30 DAYS', '60 DAYS+'] : ['IGNITION', 'EARLY LIFE', 'MID-LIFE', 'CONTAINMENT'];
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ticks.forEach((lbl, i) => {
-        const gx = lerp(x0, x1, i / (ticks.length - 1));
-        ctx.globalAlpha = a * 0.58;
-        ctx.fillStyle = i === 0 ? '#FEF3C7' : '#94A3B8';
-        ctx.fillText(lbl, gx, yBot + 10);
-      });
-
-      // Plain-English pattern callouts so any layperson immediately reads the curves
-      ctx.globalAlpha = a * 0.58;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = '#FEF08A';
-      ctx.fillText('↖ STEEP RISE = EXPLOSIVE 24–48h BURST', x0 + 16, yTop + 14);
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'bottom';
-      ctx.fillStyle = '#FDBA74';
-      ctx.fillText('GRADUAL CLIMB = MULTI-WEEK CAMPAIGN ↘', x1 - 8, yBot - 14);
-
-      // Glowing ignition dot at (0%, Day 0)
-      ctx.globalAlpha = a * 0.9;
-      ctx.fillStyle = '#FEF3C7';
-      ctx.beginPath();
-      ctx.arc(x0, yBot, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  private drawEnvelopeLayer(
-    h: number,
-    wEnv: number,
-    wsReal: number,
-    swapE: number,
-    colorBy: ColorMetric,
-    progress: number,
-    dimMul: number,
-    baseScale: number,
-    _showWx: boolean,
-    focusFire: Prepared | null,
-  ): void {
-    const { ctx } = this;
-    const { z, tx, ty } = this.cam;
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-
-    for (const p of this.fires) {
-      if (p.grp !== h || p.alpha < 0.005) continue;
-      const g = this.geoFor(p, swapE);
-      const { fracStep } = this.stepFraction(p, progress);
-      if (fracStep < 0) continue;
-      const maxIdx = Math.min(p.nSteps - 1, Math.floor(fracStep));
-
-      const x0 = g.px0 * z + tx;
-      const x1 = g.px1 * z + tx;
-      const yTop = (g.py0 + 16) * z + ty;
-      const yBot = (g.py1 - 6) * z + ty;
-
-      for (let i = 0; i <= maxIdx; i++) {
-        const st = p.w.steps[i];
-        const tNorm = wsReal > 0.5 ? clamp01(st.hour / (75 * 24)) : (i + 1) / p.nSteps;
-        const sx = lerp(x0, x1, tNorm);
-        const areaFrac = clamp01(st.area_ha / Math.max(1, p.w.area_ha));
-        p.curveX[i] = sx;
-        p.curveY[i] = lerp(yBot, yTop, areaFrac);
-      }
-      const pk = Math.min(maxIdx, p.peakStepIdx);
-      p.hitX = p.curveX[pk];
-      p.hitY = p.curveY[pk];
-      p.hitR = 14;
-
-      if (p === focusFire) continue;
-      const baseA = p.alpha * wEnv * dimMul * Math.min(0.95, baseScale * 0.72);
-
-      // Smooth quadratic curve from Ignition (x0, yBot) -> step points (NO opaque yellow wall!)
-      const col = metricColor(colorBy, p.w.peak_frp, p.w.mean_dnbr, p.w.peak_fwi);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.05;
-      ctx.globalAlpha = Math.min(0.68, baseA * 0.55);
-      ctx.beginPath();
-      ctx.moveTo(x0, yBot);
-      for (let i = 0; i <= maxIdx; i++) {
-        if (i === 0) {
-          ctx.lineTo(p.curveX[0], p.curveY[0]);
-        } else {
-          const mx = (p.curveX[i - 1] + p.curveX[i]) * 0.5;
-          const my = (p.curveY[i - 1] + p.curveY[i]) * 0.5;
-          ctx.quadraticCurveTo(p.curveX[i - 1], p.curveY[i - 1], mx, my);
-        }
-      }
-      if (maxIdx >= 1) ctx.lineTo(p.curveX[maxIdx], p.curveY[maxIdx]);
       ctx.stroke();
     }
     ctx.restore();
@@ -2096,7 +1934,7 @@ export class EmberEngine {
     wsReal: number,
     wsEq: number,
     wsDist: number,
-    wsWind: number,
+    wDir: number,
     swapE: number,
     colorBy: ColorMetric,
     progress: number,
@@ -2104,7 +1942,8 @@ export class EmberEngine {
     showVenation: boolean,
   ): void {
     const { ctx } = this;
-    const [wIso, wFrp, wEnv, wWx, wMap] = w;
+    const [wDirect, wTrue, wFrp, wWx, wMap] = w;
+    const wIso = wDirect + wTrue;
     const g = this.geoFor(p, swapE);
     const { fracStep } = this.stepFraction(p, progress);
     if (fracStep < 0) return;
@@ -2121,7 +1960,7 @@ export class EmberEngine {
       const oy = g.cy * z + ty;
 
       // Radial thermal gradient fill inside outermost isochrone
-      this.projectRing(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, tmpX, tmpY);
+      this.projectRing(p, maxIdx, g, wsReal, wsEq, wsDist, wDir, tmpX, tmpY);
       let maxScreenR = 24;
       for (let a = 0; a < N_ANGLES; a++) {
         const d = Math.hypot(tmpX[a] - ox, tmpY[a] - oy);
@@ -2140,7 +1979,7 @@ export class EmberEngine {
       // Delicate crimson striations + blazing scarlet fireline margin
       for (let sIdx = 0; sIdx <= maxIdx; sIdx++) {
         const isOuter = sIdx === maxIdx;
-        this.projectRing(p, sIdx, g, wsReal, wsEq, wsDist, wsWind, tmpX, tmpY);
+        this.projectRing(p, sIdx, g, wsReal, wsEq, wsDist, wDir, tmpX, tmpY);
         this.traceSmoothClosed(tmpX, tmpY);
         const frac = sIdx / Math.max(1, maxIdx);
         ctx.strokeStyle = isOuter ? '#EF4444' : frac > 0.55 ? '#DC2626' : '#B91C1C';
@@ -2154,12 +1993,12 @@ export class EmberEngine {
 
       // Highlighted petiole, midrib & lateral leaf veins inside the focused spread
       if (showVenation) {
-        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsDist, wsWind, colorBy, 1, true);
+        this.drawFireVenation(p, maxIdx, g, wsReal, wsEq, wsDist, wDir, colorBy, 1, true);
       }
 
-      // Clean ERA5 prevailing wind vector arrow (all numeric telemetry lives in the Hover Card)
+      // Clean ERA5 prevailing wind vector arrow shown ONLY on hover
       if (showWx) {
-        const rot = wsWind * p.windRot;
+        const rot = wDir * p.directRot;
         const ang = (p.w.prevailing_deg * Math.PI) / 180 + rot;
         const vecLen = Math.min(g.vw, g.vh) * 0.24 * z;
         const vx = ox + Math.sin(ang) * vecLen;
@@ -2248,43 +2087,6 @@ export class EmberEngine {
       ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.shadowBlur = 0;
-    } else if (wEnv > 0.4) {
-      const { z, tx, ty } = this.cam;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.shadowColor = 'rgba(255,255,255,0.8)';
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = 2.4;
-      ctx.globalAlpha = 1;
-      ctx.beginPath();
-      if (wEnv > 0.4) {
-        ctx.moveTo(g.px0 * z + tx, (g.py1 - 6) * z + ty);
-        for (let i = 0; i <= maxIdx; i++) {
-          if (i === 0) ctx.lineTo(p.curveX[0], p.curveY[0]);
-          else {
-            const mx = (p.curveX[i - 1] + p.curveX[i]) * 0.5;
-            const my = (p.curveY[i - 1] + p.curveY[i]) * 0.5;
-            ctx.quadraticCurveTo(p.curveX[i - 1], p.curveY[i - 1], mx, my);
-          }
-        }
-        if (maxIdx >= 1) ctx.lineTo(p.curveX[maxIdx], p.curveY[maxIdx]);
-      } else {
-        for (let i = 0; i < p.nSteps; i++) {
-          if (i === 0) ctx.moveTo(p.curveX[i], p.curveY[i]);
-          else ctx.lineTo(p.curveX[i], p.curveY[i]);
-        }
-      }
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-
-      // Peak marker + inline name
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(p.hitX, p.hitY, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.font = '10.5px "JetBrains Mono", ui-monospace, monospace';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${p.w.name}`, p.hitX + 9, p.hitY);
     } else if (wMap > 0.4) {
       // Highlight the actual burned-area silhouette on the map (no circular pin spot)
       this.traceMapArea(p, maxIdx, p.hitX, p.hitY, g);
@@ -2354,13 +2156,13 @@ export class EmberEngine {
       this.setHover(null);
       return;
     }
+    const isIso = mode === 'direct' || mode === 'true';
     let best: Prepared | null = null;
-    let bestD2 = mode === 'isochrone' ? 14 * 14 : mode === 'map' || mode === 'frp' || mode === 'weather' ? Infinity : 20 * 20;
-    const { z, tx, ty } = this.cam;
+    let bestD2 = isIso ? 14 * 14 : Infinity;
 
     for (const p of this.fires) {
       if (!p.target || p.alpha < 0.5) continue;
-      if (mode === 'isochrone') {
+      if (isIso) {
         for (let a = 0; a < N_ANGLES; a++) {
           const next = (a + 1) % N_ANGLES;
           const d2 = segDist2(ptr.x, ptr.y, p.polyX[a], p.polyY[a], p.polyX[next], p.polyY[next]);
@@ -2369,7 +2171,7 @@ export class EmberEngine {
             best = p;
           }
         }
-      } else if (mode === 'map' || mode === 'frp' || mode === 'weather') {
+      } else {
         const dx = ptr.x - p.hitX;
         const dy = ptr.y - p.hitY;
         const d2 = dx * dx + dy * dy;
@@ -2377,22 +2179,6 @@ export class EmberEngine {
         if (d2 < lim * lim && d2 < bestD2) {
           bestD2 = d2;
           best = p;
-        }
-      } else {
-        if (mode === 'envelope') {
-          const g = this.geos[p.grp];
-          const d0 = segDist2(ptr.x, ptr.y, g.px0 * z + tx, (g.py1 - 6) * z + ty, p.curveX[0], p.curveY[0]);
-          if (d0 < bestD2) {
-            bestD2 = d0;
-            best = p;
-          }
-        }
-        for (let i = 1; i < p.nSteps; i++) {
-          const d2 = segDist2(ptr.x, ptr.y, p.curveX[i - 1], p.curveY[i - 1], p.curveX[i], p.curveY[i]);
-          if (d2 < bestD2) {
-            bestD2 = d2;
-            best = p;
-          }
         }
       }
     }

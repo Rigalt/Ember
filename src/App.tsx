@@ -6,7 +6,6 @@ import {
   REGION_LABELS,
   SEVERITY_TIERS,
   isWildfire,
-  type AlignMode,
   type DriverRegime,
   type FilterState,
   type LayoutMode,
@@ -79,10 +78,10 @@ const SPEED_OPTIONS = [
 ] as const;
 
 const VIEW_OPTIONS = [
-  { value: 'isochrone', label: 'Spread' },
+  { value: 'direct', label: 'Direct' },
+  { value: 'true', label: 'True' },
   { value: 'frp', label: 'Flare' },
   { value: 'weather', label: 'Wind' },
-  { value: 'envelope', label: 'Pulse' },
   { value: 'map', label: 'Map' },
 ] as const satisfies ReadonlyArray<{ value: ViewMode; label: string }>;
 
@@ -91,11 +90,6 @@ const SCALE_OPTIONS = [
   { value: 'distance', label: 'Equal distance' },
   { value: 'real', label: 'Real km' },
 ] as const satisfies ReadonlyArray<{ value: ScaleMode; label: string }>;
-
-const ALIGN_OPTIONS = [
-  { value: 'wind', label: 'Wind-aligned' },
-  { value: 'geo', label: 'True bearing' },
-] as const satisfies ReadonlyArray<{ value: AlignMode; label: string }>;
 
 const LEGEND = [
   { color: FRP_COLORS.low, label: 'Low' },
@@ -197,11 +191,10 @@ export default function App() {
 
   const [data, setData] = useState<Wildfire[]>([]);
   const [status, setStatus] = useState<DataStatus>('loading');
-  const [mode, setMode] = useState<ViewMode>('isochrone');
+  const [mode, setMode] = useState<ViewMode>('direct');
   const [layout, setLayout] = useState<LayoutMode>('unified');
   const [splitBy, setSplitBy] = useState<SplitKey>('regime');
   const [scale, setScale] = useState<ScaleMode>('equal');
-  const [align, setAlign] = useState<AlignMode>('wind');
   const [region, setRegion] = useState<RegionFilter>('all');
   const [regime, setRegime] = useState<DriverRegime | 'all'>('all');
   const [yearMin, setYearMin] = useState(MIN_YEAR);
@@ -269,7 +262,7 @@ export default function App() {
 
   useEffect(() => {
     engineRef.current?.setData(data);
-    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
+    engineRef.current?.setView({ mode, layout, splitBy, scale, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
     // First load: start the smooth chronological timelapse straight away (like Vortex)
     if (data.length > 0 && !autoPlayedRef.current) {
       autoPlayedRef.current = true;
@@ -281,8 +274,8 @@ export default function App() {
   }, [data]);
 
   useEffect(() => {
-    engineRef.current?.setView({ mode, layout, splitBy, scale, align, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
-  }, [mode, layout, splitBy, scale, align, filters, progress]);
+    engineRef.current?.setView({ mode, layout, splitBy, scale, colorBy: 'frp', filters, progress, showWeatherOverlay: true, showVenation: true });
+  }, [mode, layout, splitBy, scale, filters, progress]);
 
   useEffect(() => {
     engineRef.current?.setIntensity(intensity);
@@ -526,36 +519,34 @@ export default function App() {
         <div className="space-y-5">
           <Section title="Analytical View">
             <Segmented label="View" value={mode} options={VIEW_OPTIONS} onChange={setMode} />
-            <div className="grid grid-cols-1 gap-2">
-              <div className={`space-y-1 transition-opacity ${mode !== 'isochrone' ? 'opacity-40' : ''}`}>
-                <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
-                  Directionality
-                </span>
-                <Segmented label="Directionality" value={align} options={ALIGN_OPTIONS} onChange={setAlign} />
-              </div>
-              <div className={`space-y-1 transition-opacity ${mode === 'map' ? 'opacity-40' : ''}`}>
-                <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
-                  Spread Scale
-                </span>
-                <Segmented label="Spread scale" value={scale} options={SCALE_OPTIONS} onChange={setScale} />
-              </div>
+            <div className={`space-y-1 transition-opacity ${mode === 'map' ? 'opacity-40' : ''}`}>
+              <span className="block font-mono text-[9.5px] uppercase tracking-[0.16em] text-slate-500">
+                Spread Scale
+              </span>
+              <Segmented label="Spread scale" value={scale} options={SCALE_OPTIONS} onChange={setScale} />
             </div>
             <p className="text-[10px] leading-snug text-slate-500">
-              {mode === 'isochrone'
-                ? `${align === 'wind' ? 'Prevailing wind fixed upward (head-fire up)' : 'True geographic compass bearings (N/E/S/W)'} · ${
+              {mode === 'direct'
+                ? `All fires aligned along a common spread direction (wind vector shown on hover) · ${
                     scale === 'real'
                       ? 'true kilometres from ignition.'
                       : scale === 'distance'
                         ? 'fixed start-to-end reach along the spread direction.'
                         : 'equal-area normalized footprints.'
                   }`
-                : mode === 'frp'
-                  ? 'Real fire silhouettes arranged by land burned (left→right) and peak heat power (bottom→top).'
-                  : mode === 'envelope'
-                    ? 'How fast each fire grew from 0% to 100% — steep curves exploded on Day 1, gradual curves burned for weeks.'
+                : mode === 'true'
+                  ? `True geographic compass bearings (N/E/S/W, wind vector shown on hover) · ${
+                      scale === 'real'
+                        ? 'true kilometres from ignition.'
+                        : scale === 'distance'
+                          ? 'fixed start-to-end reach along the spread direction.'
+                          : 'equal-area normalized footprints.'
+                    }`
+                  : mode === 'frp'
+                    ? 'Real fire silhouettes arranged by land burned (left→right) and peak heat power (bottom→top).'
                     : mode === 'weather'
                       ? 'Wind tunnel: each real fire silhouette pushed right by its peak wind speed, rising by air dryness.'
-                      : 'Global geographic atlas with pinpoint ember markers on Natural Earth coastlines.'}
+                      : 'Global geographic atlas showing actual burned-area silhouettes on Natural Earth coastlines.'}
             </p>
           </Section>
 

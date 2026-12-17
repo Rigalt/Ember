@@ -100,11 +100,10 @@ export interface Wildfire {
   steps: IsochroneStep[];
 }
 
-export type ViewMode = 'isochrone' | 'frp' | 'envelope' | 'weather' | 'map';
+export type ViewMode = 'direct' | 'true' | 'frp' | 'weather' | 'map';
 export type LayoutMode = 'unified' | 'split';
 export type SplitKey = 'region' | 'regime' | 'biome' | 'severity' | 'era' | 'weather';
 export type ScaleMode = 'equal' | 'distance' | 'real';
-export type AlignMode = 'wind' | 'geo';
 export type ColorMetric = 'frp' | 'severity' | 'weather';
 export type RegionFilter = 'all' | 'WUS' | 'CAN' | 'AUS' | 'MED' | 'OTHER';
 
@@ -121,12 +120,11 @@ export interface ViewState {
   layout: LayoutMode;
   splitBy: SplitKey;
   scale: ScaleMode;
-  align: AlignMode;
   colorBy: ColorMetric;
   filters: FilterState;
-  /** Normalized progression scrub (0.05..1.0): shows isochrones up to this fraction of each fire's spread */
+  /** Normalized progression scrub (0..1.0): shows isochrones up to this fraction of each fire's spread */
   progress: number;
-  /** Show ERA5 wind-vector overlay */
+  /** Show ERA5 wind-vector arrow on hover */
   showWeatherOverlay: boolean;
   /** Show petiole, midrib & lateral leaf-vein branching lines inside each spread */
   showVenation: boolean;
