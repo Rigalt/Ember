@@ -19,8 +19,8 @@ import {
 
 const PANEL_W = 340;
 const WIDE_BREAKPOINT = 900;
-const VIEWER_INSETS = { top: 112, bottom: 52, left: 28 } as const;
-const MOBILE_INSETS = { top: 78, right: 12, bottom: 48, left: 12 } as const;
+const VIEWER_INSETS = { top: 56, bottom: 52, left: 28 } as const;
+const MOBILE_INSETS = { top: 48, right: 12, bottom: 48, left: 12 } as const;
 
 type PaneMode = 'canvas' | 'both' | 'controls';
 type DataStatus = 'loading' | 'live' | 'error';
@@ -366,19 +366,19 @@ export default function App() {
           className="absolute inset-0 block"
         />
 
-        {/* Top-left floating title block */}
-        <header className="em-fade-in pointer-events-none absolute left-3 top-3 min-[900px]:left-7 min-[900px]:top-6">
-          <h1 className="text-base font-light tracking-[0.55em] text-orange-100/90 min-[900px]:text-xl">
+        {/* Top-left floating title block (compact stacked layout) */}
+        <header className="em-fade-in pointer-events-none absolute left-3 top-3 flex flex-col gap-0.5 min-[900px]:left-6 min-[900px]:top-5">
+          <h1 className="text-sm font-light tracking-[0.45em] text-orange-100/90 min-[900px]:text-lg">
             EMBER
           </h1>
-          <p className="mt-1 text-[11px] text-slate-400 min-[900px]:mt-2 min-[900px]:text-sm">
-            Morphology of Global Wildfires
+          <p className="text-[10.5px] text-slate-400 min-[900px]:text-xs">
+            Global Wildfires
           </p>
-          <p className="mt-0.5 font-mono text-[10.5px] text-slate-500 min-[900px]:mt-1 min-[900px]:text-xs">
-            {visible.count.toLocaleString()} megafires · {(visible.totalHa / 1e6).toFixed(2)}M ha burned
+          <p className="font-mono text-[10px] text-slate-500 min-[900px]:text-[11px]">
+            {visible.count.toLocaleString()} fires
           </p>
-          <p className="mt-0.5 font-mono text-[10px] text-slate-600 min-[900px]:text-[11px]">
-            FIRMS · MTBS/EFFIS/FESM · ERA5 Physics
+          <p className="font-mono text-[10px] text-slate-500 min-[900px]:text-[11px]">
+            {(visible.totalHa / 1e6).toFixed(1)}M ha burned
           </p>
         </header>
 

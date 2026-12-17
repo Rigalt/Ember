@@ -1135,21 +1135,24 @@ export class EmberEngine {
         }
       }
 
-      // Cardinal or Direct spread-aligned axis labels (wind shown ONLY on hover)
+      // Cardinal or Direct spread-aligned axis labels pinned outside the shape diagram
+      const topLabelY = lerp(24, g.cy - g.vh / 2 + 14, s);
+      const botLabelY = lerp(this.H - 22, g.cy + g.vh / 2 - 22, s);
       ctx.setLineDash([]);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.globalAlpha = a * 0.55;
+      ctx.globalAlpha = a * 0.65;
       ctx.fillStyle = wDir > 0.5 ? '#FDBA74' : '#94A3B8';
       if (wDir > 0.5) {
-        ctx.fillText('▲ SPREAD DIRECTION', ox, oy - crossR - 12);
+        ctx.fillText('▲ SPREAD DIRECTION', ox, topLabelY);
         ctx.fillStyle = '#64748B';
-        ctx.fillText('BACKING', ox, oy + crossR + 12);
+        ctx.globalAlpha = a * 0.5;
+        ctx.fillText('BACKING', ox, botLabelY);
       } else {
-        ctx.fillText('N', ox, oy - crossR - 10);
-        ctx.fillText('S', ox, oy + crossR + 10);
-        ctx.fillText('E', ox + crossR + 12, oy);
-        ctx.fillText('W', ox - crossR - 12, oy);
+        ctx.fillText('N', ox, topLabelY);
+        ctx.fillText('S', ox, botLabelY);
+        ctx.fillText('E', ox + crossR + 14, oy);
+        ctx.fillText('W', ox - crossR - 14, oy);
       }
 
       // Pinned ignition origin core with subtle living-ember breathing pulse
