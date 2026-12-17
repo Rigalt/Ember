@@ -251,7 +251,7 @@ export class EmberEngine {
   private view: ViewState | null = null;
   private modeTween = new Tween([1, 0, 0, 0, 0], TRANSITION_MS);
   /** [real, equal, distance] weights */
-  private scaleTween = new Tween([0, 1, 0], TRANSITION_MS);
+  private scaleTween = new Tween([1, 0, 0], TRANSITION_MS);
   private splitTween = new Tween([0], TRANSITION_MS);
   private swapTween = new Tween([0], TRANSITION_MS);
   private swapActive = false;

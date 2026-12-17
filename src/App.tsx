@@ -194,7 +194,7 @@ export default function App() {
   const [mode, setMode] = useState<ViewMode>('direct');
   const [layout, setLayout] = useState<LayoutMode>('unified');
   const [splitBy, setSplitBy] = useState<SplitKey>('regime');
-  const [scale, setScale] = useState<ScaleMode>('equal');
+  const [scale, setScale] = useState<ScaleMode>('real');
   const [region, setRegion] = useState<RegionFilter>('all');
   const [regime, setRegime] = useState<DriverRegime | 'all'>('all');
   const [yearMin, setYearMin] = useState(MIN_YEAR);
