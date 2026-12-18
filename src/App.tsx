@@ -409,23 +409,53 @@ export default function App() {
             onClick={togglePlay}
             aria-label={playState === 'playing' ? 'Pause' : playState === 'paused' ? 'Resume' : 'Play chronologically'}
             title={playState === 'playing' ? 'Pause' : playState === 'paused' ? 'Resume' : 'Play chronologically'}
-            className="flex h-9 w-9 items-center justify-center text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center text-slate-300 transition hover:bg-white/10 hover:text-white"
           >
-            {playState === 'playing' ? '❚❚' : '▶'}
+            {playState === 'playing' ? (
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <rect x="2.2" y="1.75" width="2" height="8.5" rx="0.6" />
+                <rect x="7.8" y="1.75" width="2" height="8.5" rx="0.6" />
+              </svg>
+            ) : (
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <path d="M3 1.75L10 6L3 10.25Z" />
+              </svg>
+            )}
           </button>
-          <select
-            id="select-speed"
-            aria-label="Playback speed"
-            value={speedIdx}
-            onChange={(e) => changeSpeed(Number(e.target.value))}
-            className="h-9 bg-transparent px-2 text-xs text-slate-400 outline-none transition hover:text-white"
-          >
-            {SPEED_OPTIONS.map((o, i) => (
-              <option key={o.label} value={i} className="bg-[#0B0D12]">
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <div className="relative flex h-9 items-center">
+            <select
+              id="select-speed"
+              aria-label="Playback speed"
+              title="Playback speed"
+              value={speedIdx}
+              onChange={(e) => changeSpeed(Number(e.target.value))}
+              className={`h-9 cursor-pointer appearance-none bg-transparent pl-2 text-xs text-slate-400 outline-none transition hover:text-white ${
+                playState === 'idle' ? 'pr-8' : 'pr-6'
+              }`}
+            >
+              {SPEED_OPTIONS.map((o, i) => (
+                <option key={o.label} value={i} className="bg-[#0B0D12]">
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className={`pointer-events-none absolute text-slate-400 ${
+                playState === 'idle' ? 'right-3' : 'right-1.5'
+              }`}
+            >
+              <path d="M2.25 3.75L5 6.5L7.75 3.75" />
+            </svg>
+          </div>
           {playState !== 'idle' && (
             <button
               id="btn-stop"
@@ -433,9 +463,11 @@ export default function App() {
               onClick={stopPlay}
               aria-label="Stop playback"
               title="Stop"
-              className="flex h-9 w-9 items-center justify-center text-xs text-slate-300 transition hover:bg-white/10 hover:text-white"
+              className="flex h-9 w-9 items-center justify-center text-slate-300 transition hover:bg-white/10 hover:text-white"
             >
-              ■
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <rect x="2.5" y="2.5" width="7" height="7" rx="1" />
+              </svg>
             </button>
           )}
         </div>
